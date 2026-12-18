@@ -1,0 +1,8 @@
+name = "the-long-game"
+main = "src/index.js"
+compatibility_date = "2026-12-18"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "the-long-game-db"
+database_id = "b049b47a-2093-4240-b0ae-709081f14c77"
