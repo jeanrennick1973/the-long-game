@@ -1,5 +1,11 @@
 import { handleAuth, validSession } from "./auth.js";
 
+import {
+  getCharacter,
+  renderCharacter,
+  CHARACTER_CSS
+} from "./character.js";
+
 function page(content, status = 200) {
   return new Response(`<!DOCTYPE html>
 <html lang="en">
@@ -86,6 +92,8 @@ function page(content, status = 200) {
       letter-spacing: 0.2em;
       color: #777e89;
     }
+    ${CHARACTER_CSS}
+    
   </style>
 </head>
 <body>
@@ -152,12 +160,11 @@ export default {
 
       if (url.pathname === "/" &&
           request.method === "GET") {
+
+        const character = await getCharacter(env);
+
         return page(`
-          <div class="panel">
-            <h2>Welcome, Adventurer</h2>
-            <p>Your journey awaits.</p>
-            <p>Character initialization pending.</p>
-          </div>
+          ${renderCharacter(character)}
 
           <form method="POST" action="/auth/logout">
             <button class="secondary" type="submit">
