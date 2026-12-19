@@ -1,0 +1,56 @@
+CREATE TABLE IF NOT EXISTS character (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    name TEXT NOT NULL,
+    birth_date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS attributes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES character(id),
+    name TEXT NOT NULL,
+    rank TEXT NOT NULL DEFAULT 'Iron'
+        CHECK (rank IN ('Iron', 'Bronze', 'Silver', 'Gold', 'Diamond')),
+    level INTEGER NOT NULL DEFAULT 0
+        CHECK (level BETWEEN 0 AND 9),
+    xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0),
+    banked_development INTEGER NOT NULL DEFAULT 0
+        CHECK (banked_development >= 0),
+    UNIQUE (character_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS activity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES character(id),
+    activity_date TEXT NOT NULL,
+    original_input TEXT NOT NULL,
+    interpreted_data TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS reward_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id INTEGER NOT NULL REFERENCES activity_log(id),
+    attribute_id INTEGER NOT NULL REFERENCES attributes(id),
+    xp_awarded INTEGER NOT NULL DEFAULT 0,
+    development_awarded INTEGER NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL,
+    rule_version TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS achievements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES character(id),
+    activity_id INTEGER REFERENCES activity_log(id),
+    achievement_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    category TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    scope_key TEXT NOT NULL,
+    achieved_date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (character_id, achievement_key, scope, scope_key)
+);
