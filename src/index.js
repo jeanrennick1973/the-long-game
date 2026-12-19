@@ -6,6 +6,12 @@ import {
   CHARACTER_CSS
 } from "./character.js";
 
+import {
+  renderActivityForm,
+  submitActivity,
+  ACTIVITY_CSS
+} from "./activity.js";
+
 function page(content, status = 200) {
   return new Response(`<!DOCTYPE html>
 <html lang="en">
@@ -93,6 +99,7 @@ function page(content, status = 200) {
       color: #777e89;
     }
     ${CHARACTER_CSS}
+    ${ACTIVITY_CSS}
     
   </style>
 </head>
@@ -158,13 +165,24 @@ export default {
         `);
       }
 
+      if (url.pathname === "/activity" &&
+          request.method === "POST") {
+        return await submitActivity(request, env);
+      }
+      
       if (url.pathname === "/" &&
           request.method === "GET") {
 
         const character = await getCharacter(env);
 
         return page(`
-          ${renderCharacter(character)}
+                    ${renderCharacter(character)}
+
+          ${url.searchParams.get("submitted") === "1"
+            ? '<p class="submission-notice">Activity saved. Awaiting interpretation.</p>'
+            : ""}
+
+          ${renderActivityForm()}
 
           <form method="POST" action="/auth/logout">
             <button class="secondary" type="submit">
