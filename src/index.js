@@ -105,7 +105,7 @@ function page(content, status = 200) {
 
     ${content}
 
-    <div class="footer">EST. 2027</div>
+    <div class="footer">EST. 1973</div>
   </main>
 </body>
 </html>`, {
