@@ -1,3 +1,5 @@
+import { interpretActivity } from "./ai.js";
+
 export function renderActivityForm() {
   return `
     <section class="activity-panel">
@@ -49,7 +51,7 @@ export async function submitActivity(request, env) {
     part("month") + "-" +
     part("day");
 
-  await env.DB.prepare(`
+  const saved = await env.DB.prepare(`
     INSERT INTO activity_log
       (character_id, activity_date, original_input, status)
     VALUES (?, ?, ?, ?)
@@ -59,6 +61,34 @@ export async function submitActivity(request, env) {
     input.trim(),
     "pending"
   ).run();
+
+  const activityId = saved.meta.last_row_id;
+
+  try {
+    const interpretation = await interpretActivity(
+      input.trim(), env
+    );
+
+    await env.DB.prepare(`
+      UPDATE activity_log
+      SET interpreted_data = ?, status = 'interpreted'
+      WHERE id = ?
+    `).bind(
+      JSON.stringify(interpretation),
+      activityId
+    ).run();
+
+  } catch (error) {
+    console.error("AI interpretation failed", error);
+
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/?submitted=pending",
+        "Cache-Control": "no-store"
+      }
+    });
+  }
 
   return new Response(null, {
     status: 303,
