@@ -166,8 +166,11 @@ export async function interpretActivity(input, env) {
   );
 
   if (!response.ok) {
+    const details = await response.text();
+
     throw new Error(
-      "Gemini request failed: HTTP " + response.status
+      "Gemini request failed: HTTP " +
+      response.status + " - " + details
     );
   }
 
