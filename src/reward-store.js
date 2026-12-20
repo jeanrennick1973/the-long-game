@@ -3,6 +3,10 @@ import {
   applyProgress
 } from "./rewards.js";
 
+import {
+  prepareLwlEvents
+} from "./lwl-store.js";
+
 export async function processRewards(activityId, env) {
   const activity = await env.DB.prepare(`
     SELECT *
@@ -117,6 +121,14 @@ export async function processRewards(activityId, env) {
     );
   }
 
+  const lwl = await prepareLwlEvents(
+    activity,
+    interpretation,
+    env
+  );
+
+  statements.push(...lwl.statements);
+
   statements.push(
     env.DB.prepare(`
       UPDATE activity_log
@@ -130,6 +142,7 @@ export async function processRewards(activityId, env) {
   return {
     alreadyProcessed: false,
     rewards,
-    advancements
+    advancements,
+    lwlEvents: lwl.events
   };
 }
