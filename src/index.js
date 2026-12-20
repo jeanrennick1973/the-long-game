@@ -12,6 +12,12 @@ import {
   ACTIVITY_CSS
 } from "./activity.js";
 
+import {
+  getLwlDashboard,
+  renderLwlDashboard,
+  LWL_CSS
+} from "./lwl-dashboard.js";
+
 function page(content, status = 200) {
   return new Response(`<!DOCTYPE html>
 <html lang="en">
@@ -99,7 +105,9 @@ function page(content, status = 200) {
       color: #777e89;
     }
     ${CHARACTER_CSS}
-    ${ACTIVITY_CSS}
+${ACTIVITY_CSS}
+${LWL_CSS}
+    
     
   </style>
 </head>
@@ -174,9 +182,11 @@ export default {
           request.method === "GET") {
 
         const character = await getCharacter(env);
+const lwl = await getLwlDashboard(env);
 
         return page(`
                     ${renderCharacter(character)}
+                    ${renderLwlDashboard(lwl)}
 
           ${url.searchParams.get("submitted") === "1"
             ? '<p class="submission-notice">Activity recorded. Rewards applied.</p>'
