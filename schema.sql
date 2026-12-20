@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS attributes (
     xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0),
     banked_development INTEGER NOT NULL DEFAULT 0
         CHECK (banked_development >= 0),
+    revision INTEGER NOT NULL DEFAULT 0,
     UNIQUE (character_id, name)
 );
 
@@ -63,3 +64,12 @@ CREATE TABLE IF NOT EXISTS reward_processing (
     processed_at TEXT NOT NULL
         DEFAULT CURRENT_TIMESTAMP
 );
+
+
+CREATE TRIGGER IF NOT EXISTS attribute_revision_guard
+BEFORE UPDATE ON attributes
+FOR EACH ROW
+WHEN NEW.revision != OLD.revision + 1
+BEGIN
+    SELECT RAISE(ABORT, 'Attribute revision conflict');
+END;
