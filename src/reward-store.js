@@ -75,6 +75,28 @@ export async function processRewards(activityId, env) {
     }
 
     for (const reward of relevant) {
+      statements.push(
+        env.DB.prepare(`
+          INSERT INTO reward_log (
+            activity_id,
+            attribute_id,
+            xp_awarded,
+            development_awarded,
+            reason,
+            rule_version
+          )
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).bind(
+          activityId,
+          attribute.id,
+          reward.xp_awarded,
+          reward.development_awarded,
+          reward.reason,
+          reward.rule_version
+        )
+      );
+    }
+
     statements.push(
       env.DB.prepare(`
         UPDATE attributes
@@ -93,7 +115,9 @@ export async function processRewards(activityId, env) {
         attribute.id
       )
     );
-    }
+  }
+
+
 
     statements.push(
       env.DB.prepare(`
