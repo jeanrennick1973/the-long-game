@@ -179,7 +179,9 @@ export default {
                     ${renderCharacter(character)}
 
           ${url.searchParams.get("submitted") === "1"
-            ? '<p class="submission-notice">Activity saved. Awaiting interpretation.</p>'
+            ? '<p class="submission-notice">Activity saved and interpreted.</p>'
+            : url.searchParams.get("submitted") === "pending"
+            ? '<p class="submission-notice">Activity saved. AI interpretation pending.</p>'
             : ""}
 
           ${renderActivityForm()}
