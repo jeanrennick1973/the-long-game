@@ -79,7 +79,7 @@ export async function submitActivity(request, env) {
     ).run();
 
   } catch (error) {
-    console.error("AI interpretation failed", error);
+    console.error("AI interpretation failed:", error.message);
 
     return new Response(null, {
       status: 303,
