@@ -117,26 +117,6 @@ export async function processRewards(activityId, env) {
     );
   }
 
-
-
-    statements.push(
-      env.DB.prepare(`
-        UPDATE attributes
-        SET rank = ?,
-            level = ?,
-            xp = ?,
-            banked_development = ?
-        WHERE id = ?
-      `).bind(
-        updated.rank,
-        updated.level,
-        updated.xp,
-        updated.banked_development,
-        attribute.id
-      )
-    );
-  }
-
   statements.push(
     env.DB.prepare(`
       UPDATE activity_log
