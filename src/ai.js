@@ -233,6 +233,61 @@ Categorization examples:
 For Connection, use the relationship group as
 the subcategory where known:
 spouse, children, extended_family, friends, community.
+Cultural categorization:
+- Use the medium to determine the category.
+- Use the genre to determine the subcategory.
+- Identify genres using knowledge of the reported
+  work when reasonably confident.
+- Use one primary genre per work.
+- Prefer broad, established genres over narrow
+  or highly specific subgenres.
+- Use null only when the genre cannot reasonably
+  be determined.
+- Never use the title, artist, author or franchise
+  as the genre.
+- Preserve titles and creators in the description
+  when reported.
+
+Category rules:
+- Novels and literary fiction use fiction.
+- Video games always use video_games.
+- Television series use television.
+- Feature films use film.
+- Recorded albums use recorded_music.
+- Sporting events use spectator_sports,
+  with the sport as the subcategory.
+
+Genre examples:
+- Science fiction television series:
+  Culture / television / science_fiction
+- Fantasy television series:
+  Culture / television / fantasy
+- Crime television series:
+  Culture / television / crime
+- Role-playing video game:
+  Culture / video_games / rpg
+- Strategy video game:
+  Culture / video_games / strategy
+- Fantasy novel:
+  Culture / fiction / fantasy
+- Historical fiction novel:
+  Culture / fiction / historical_fiction
+- Science fiction film:
+  Culture / film / science_fiction
+- Rock album:
+  Culture / recorded_music / rock
+- Classical album:
+  Culture / recorded_music / classical
+- Hockey game:
+  Culture / spectator_sports / hockey
+
+Normalize equivalent genre names:
+- Sci-fi, sci fi and science fiction:
+  science_fiction
+- Role-playing and role playing game:
+  rpg
+- Romantic comedy:
+  romantic_comedy
 
 Use the same category and subcategory for equivalent
 activities regardless of how they are described.
