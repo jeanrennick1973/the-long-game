@@ -91,3 +91,69 @@ export function applyProgress(
     advancements
   };
 }
+const VALID_ATTRIBUTES = [
+  "Vitality",
+  "Knowledge",
+  "Creativity",
+  "Spirit",
+  "Connection"
+];
+
+export function allocateRewards(interpretation) {
+  const rewards = [];
+
+  if (!Array.isArray(interpretation.activities)) {
+    throw new Error("Invalid activity data.");
+  }
+
+  for (const activity of interpretation.activities) {
+    if (activity.classification === "excluded") {
+      continue;
+    }
+
+    const attributes = [
+      ...new Set(activity.attributes)
+    ];
+
+    if (
+      attributes.length > 2 ||
+      !attributes.every(a => VALID_ATTRIBUTES.includes(a))
+    ) {
+      throw new Error("Invalid attribute allocation.");
+    }
+
+    if (attributes.length === 0) {
+      continue;
+    }
+
+    const classification =
+      activity.classification === "achievement"
+        ? "minor_achievement"
+        : activity.classification;
+
+    const totalXP = XP_VALUES[classification];
+
+    if (!Number.isInteger(totalXP)) {
+      throw new Error("Unknown activity classification.");
+    }
+
+    const shares = attributes.length === 1
+      ? [totalXP]
+      : [
+          Math.ceil(totalXP / 2),
+          Math.floor(totalXP / 2)
+        ];
+
+    attributes.forEach((attribute, index) => {
+      rewards.push({
+        attribute,
+        xp_awarded: shares[index],
+        development_awarded: 0,
+        reason: activity.title,
+        rule_version: "0.1"
+      });
+    });
+  }
+
+  return rewards;
+}
