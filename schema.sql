@@ -54,3 +54,12 @@ CREATE TABLE IF NOT EXISTS achievements (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (character_id, achievement_key, scope, scope_key)
 );
+
+
+CREATE TABLE IF NOT EXISTS reward_processing (
+    activity_id INTEGER PRIMARY KEY
+        REFERENCES activity_log(id),
+    rule_version TEXT NOT NULL,
+    processed_at TEXT NOT NULL
+        DEFAULT CURRENT_TIMESTAMP
+);
