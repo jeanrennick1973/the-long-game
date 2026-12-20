@@ -73,3 +73,35 @@ WHEN NEW.revision != OLD.revision + 1
 BEGIN
     SELECT RAISE(ABORT, 'Attribute revision conflict');
 END;
+
+CREATE TABLE IF NOT EXISTS lwl_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    activity_id INTEGER NOT NULL
+        REFERENCES activity_log(id),
+    activity_index INTEGER NOT NULL,
+    character_id INTEGER NOT NULL
+        REFERENCES character(id),
+    activity_date TEXT NOT NULL,
+    dimension TEXT NOT NULL CHECK (
+        dimension IN (
+            'Move', 'Learn', 'Create', 'Connect',
+            'Reflect', 'Explore', 'Culture', 'Challenge'
+        )
+    ),
+    category TEXT NOT NULL,
+    subcategory TEXT,
+    base_engagement INTEGER NOT NULL DEFAULT 0,
+    engagement_awarded INTEGER NOT NULL DEFAULT 0,
+    highlight_points INTEGER NOT NULL DEFAULT 0,
+    rule_version TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(activity_id, activity_index, dimension)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lwl_history
+ON lwl_events (
+    character_id,
+    dimension,
+    activity_date,
+    category
+);
