@@ -5,6 +5,37 @@ import {
   getEngagementAward
 } from "./lwl.js";
 
+import { isValidCategory } from "./catalogue.js";
+
+const RULE_VERSION = "0.2";
+
+function getCountingKey(
+  dimension,
+  category,
+  subcategory,
+  base
+) {
+  // All routine movement shares one allowance.
+  if (dimension === "Move" && base === 100) {
+    return JSON.stringify(["Move", "routine"]);
+  }
+
+  // Different creative practices and relationships
+  // have independent diminishing returns.
+  if (
+    dimension === "Create" ||
+    dimension === "Connect"
+  ) {
+    return JSON.stringify([
+      dimension,
+      category,
+      subcategory || null
+    ]);
+  }
+
+  return JSON.stringify([dimension, category]);
+}
+
 export async function prepareLwlEvents(
   activity,
   interpretation,
@@ -18,24 +49,42 @@ export async function prepareLwlEvents(
   );
 
   const { results: history } = await env.DB.prepare(`
-    SELECT dimension, category, COUNT(*) AS count
+    SELECT
+      dimension,
+      category,
+      subcategory,
+      base_engagement,
+      COUNT(*) AS count
     FROM lwl_events
     WHERE character_id = ?
       AND activity_date >= ?
       AND activity_date <= ?
-    GROUP BY dimension, category
+      AND rule_version = ?
+    GROUP BY
+      dimension,
+      category,
+      subcategory,
+      base_engagement
   `).bind(
     activity.character_id,
     quarterStart,
-    activity.activity_date
+    activity.activity_date,
+    RULE_VERSION
   ).all();
 
   const counts = new Map();
 
   for (const row of history) {
+    const key = getCountingKey(
+      row.dimension,
+      row.category,
+      row.subcategory,
+      row.base_engagement
+    );
+
     counts.set(
-      JSON.stringify([row.dimension, row.category]),
-      row.count
+      key,
+      (counts.get(key) || 0) + Number(row.count)
     );
   }
 
@@ -50,6 +99,10 @@ export async function prepareLwlEvents(
       continue;
     }
 
+    if (!Array.isArray(item.lwl_categories)) {
+      throw new Error("Missing LWL categories.");
+    }
+
     const dimensions = [...new Set(item.dimensions)];
 
     for (const dimension of dimensions) {
@@ -57,27 +110,51 @@ export async function prepareLwlEvents(
         throw new Error("Invalid LWL dimension.");
       }
 
+      const matches = item.lwl_categories.filter(
+        entry => entry.dimension === dimension
+      );
+
+      if (matches.length !== 1) {
+        throw new Error(
+          "Expected one category for " + dimension
+        );
+      }
+
+      const category = matches[0].category;
+      const subcategory =
+        matches[0].subcategory || null;
+
+      if (!isValidCategory(dimension, category)) {
+        throw new Error(
+          "Invalid LWL category for " + dimension
+        );
+      }
+
       const base = getBaseEngagement(
-        item, dimension
+        item,
+        dimension
       );
 
       if (base === 0) continue;
 
-      const category =
-        dimension === "Move" &&
-        item.classification === "routine"
-          ? "routine"
-          : item.activity_type.trim().toLowerCase();
-
-      const key = JSON.stringify([
-        dimension, category
-      ]);
+      const key = getCountingKey(
+        dimension,
+        category,
+        subcategory,
+        base
+      );
 
       const previousCount = counts.get(key) || 0;
 
+      const scoringCategory =
+        dimension === "Move" &&
+        item.classification === "routine"
+          ? "routine"
+          : category;
+
       const awarded = getEngagementAward(
         dimension,
-        category,
+        scoringCategory,
         base,
         previousCount
       );
@@ -91,11 +168,11 @@ export async function prepareLwlEvents(
         activity_date: activity.activity_date,
         dimension,
         category,
-        subcategory: null,
+        subcategory,
         base_engagement: base,
         engagement_awarded: awarded,
         highlight_points: 0,
-        rule_version: "0.1"
+        rule_version: RULE_VERSION
       };
 
       events.push(event);
