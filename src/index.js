@@ -179,7 +179,9 @@ export default {
                     ${renderCharacter(character)}
 
           ${url.searchParams.get("submitted") === "1"
-            ? '<p class="submission-notice">Activity saved and interpreted.</p>'
+            ? '<p class="submission-notice">Activity recorded. Rewards applied.</p>'
+            : url.searchParams.get("submitted") === "interpreted"
+            ? '<p class="submission-notice">Activity interpreted. Rewards pending.</p>'
             : url.searchParams.get("submitted") === "pending"
             ? '<p class="submission-notice">Activity saved. AI interpretation pending.</p>'
             : ""}
