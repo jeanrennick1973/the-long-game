@@ -63,6 +63,7 @@ export const LWL_CATEGORIES = {
     "film",
     "television",
     "fiction",
+    "video_games",
     "spectator_sports",
     "live_music",
     "performing_arts",
