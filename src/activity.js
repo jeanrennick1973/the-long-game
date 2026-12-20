@@ -1,4 +1,5 @@
 import { interpretActivity } from "./ai.js";
+import { processRewards } from "./reward-store.js";
 
 export function renderActivityForm() {
   return `
@@ -85,6 +86,20 @@ export async function submitActivity(request, env) {
       status: 303,
       headers: {
         Location: "/?submitted=pending",
+        "Cache-Control": "no-store"
+      }
+    });
+  }
+
+  try {
+    await processRewards(activityId, env);
+  } catch (error) {
+    console.error("Reward processing failed:", error.message);
+
+    return new Response(null, {
+      status: 303,
+      headers: {
+        Location: "/?submitted=interpreted",
         "Cache-Control": "no-store"
       }
     });
