@@ -10,14 +10,14 @@ export const DIMENSIONS = [
 ];
 
 export const VARIETY_TARGETS = {
-  Move:      { breadth: 5, diversity: 10 },
-  Learn:     { breadth: 5, diversity: 10 },
-  Create:    { breadth: 4, diversity: 10 },
-  Connect:   { breadth: 5, diversity: 5 },
-  Reflect:   { breadth: 4, diversity: 5 },
-  Explore:   { breadth: 5, diversity: 10 },
-  Culture:   { breadth: 8, diversity: 10 },
-  Challenge: { breadth: 4, diversity: 5 }
+  Move: 6,
+  Learn: 6,
+  Create: 5,
+  Connect: 5,
+  Reflect: 4,
+  Explore: 6,
+  Culture: 7,
+  Challenge: 4
 };
 
 export function getQuarterStart(date) {
@@ -73,6 +73,65 @@ export function getEngagementAward(
   return base / 4;
 }
 
+export function calculateVariety(
+  dimension,
+  events
+) {
+  const groups = new Map();
+
+  for (const event of events) {
+    const category = event.category?.trim();
+
+    if (!category) continue;
+
+    if (!groups.has(category)) {
+      groups.set(category, new Set());
+    }
+
+    const subcategory = event.subcategory
+      ?.trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
+
+    if (subcategory) {
+      groups.get(category).add(subcategory);
+    }
+  }
+
+  let points = 0;
+
+  for (const subcategories of groups.values()) {
+    const additional = Math.min(
+      4,
+      Math.max(0, subcategories.size - 1)
+    );
+
+    points += 1 + additional * 0.25;
+  }
+
+  const target = VARIETY_TARGETS[dimension];
+
+  const variety = Math.min(
+    30,
+    points * 30 / target
+  );
+
+  // Preserve the existing dashboard fields.
+  const breadth = points
+    ? variety * groups.size / points
+    : 0;
+
+  const diversity = variety - breadth;
+
+  return {
+    points,
+    target,
+    variety,
+    breadth,
+    diversity
+  };
+}
+
 export function calculateDimensionScore(
   dimension,
   events
@@ -90,30 +149,13 @@ export function calculateDimensionScore(
     ) / 1000
   );
 
-  const categories = new Set(
-    relevant.map(event => event.category)
-  );
-
-  const subcategories = new Set(
-    relevant
-      .filter(event => event.subcategory)
-      .map(event => JSON.stringify([
-        event.category,
-        event.subcategory
-      ]))
-  );
-
-  const targets = VARIETY_TARGETS[dimension];
-
-  const breadth = Math.min(
-    20,
-    categories.size / targets.breadth * 20
-  );
-
-  const diversity = Math.min(
-    10,
-    subcategories.size / targets.diversity * 10
-  );
+  const {
+    points,
+    target,
+    variety,
+    breadth,
+    diversity
+  } = calculateVariety(dimension, relevant);
 
   const highlights = Math.min(
     20,
@@ -129,8 +171,10 @@ export function calculateDimensionScore(
     engagement,
     breadth,
     diversity,
+    variety,
+    varietyPoints: points,
+    varietyTarget: target,
     highlights,
-    total: engagement + breadth +
-           diversity + highlights
+    total: engagement + variety + highlights
   };
 }
