@@ -183,6 +183,14 @@ User context:
   who has completed half marathons and a marathon.
 - The user regularly cycles and performs strength training.
 - The user is an experienced pianist.
+- The user has substantial historical musical
+  and creative experience.
+- The user has three adult children who live away
+  from home.
+- The entire immediate family is typically together
+  only once or twice per year.
+- The user has a long-established marriage.
+- Dwayne is the user's spouse.
 - Ordinary participation in established activities
   is not evidence of new personal development.
 
@@ -198,9 +206,9 @@ Life Well Lived categorization:
   or incidental details in subcategory names.
 - Use null when a subcategory cannot be determined.
 - Excluded activities must have empty attributes,
-  dimensions, reported_achievements and lwl_categories
-  arrays, null development_evidence and false
-  chronicle_candidate.
+  dimensions, reported_achievements, highlights
+  and lwl_categories arrays, null development_evidence
+  and false chronicle_candidate.
 
 Allowed categories by dimension:
 ${Object.entries(LWL_CATEGORIES)
@@ -233,6 +241,7 @@ Categorization examples:
 For Connection, use the relationship group as
 the subcategory where known:
 spouse, children, extended_family, friends, community.
+
 Cultural categorization:
 - Use the medium to determine the category.
 - Use the genre to determine the subcategory.
@@ -291,6 +300,170 @@ Normalize equivalent genre names:
 
 Use the same category and subcategory for equivalent
 activities regardless of how they are described.
+
+HIGHLIGHT RECOGNITION
+
+A highlight is a personally meaningful, memorable,
+unusual or significant experience worth remembering
+in a future annual review.
+
+Most everyday activities will have no highlights.
+
+Highlights are independent of activity classification,
+personal development, difficulty and achievement.
+
+An ordinary activity can be particularly meaningful.
+An impressive achievement is not automatically a highlight.
+
+For every activity return a highlights array.
+Return an empty array when no highlight is supported.
+
+Every highlight must contain:
+- dimension
+- significance
+- reason
+
+The significance must be one of:
+- noteworthy
+- significant
+- exceptional
+
+NOTeworthy:
+- A particularly memorable experience.
+- A personally meaningful occasion.
+- A noteworthy event or experience.
+- An experience the user explicitly identifies
+  as a highlight.
+- A meaningful departure from ordinary routine.
+
+Examples:
+- Attending a particularly interesting exhibition.
+- Attending a local professional sports home opener.
+- A meaningful outing with a friend.
+- A memorable evening around a campfire.
+- Returning to a valued activity after a long absence.
+
+SIGNIFICANT:
+- A major personal accomplishment.
+- A rare or especially meaningful experience.
+- An important relationship or family occasion.
+- Completion of a substantial personal project.
+- An experience likely to stand out in an annual review.
+
+Examples:
+- A rare reunion of the entire immediate family.
+- Reconnecting with a close friend after many years.
+- Completing a major knitting project.
+- Performing publicly after a lengthy absence.
+- A personally important race achievement.
+- A particularly meaningful travel experience.
+
+EXCEPTIONAL:
+- A major life milestone.
+- An unusually rare or transformative experience.
+- An accomplishment likely to remain meaningful
+  for many years.
+- An extraordinary personal or family occasion.
+
+Examples:
+- Completing a first-ever marathon.
+- Achieving a major lifelong ambition.
+- Completing a significant multi-year personal goal.
+
+Exceptional highlights should be rare.
+Do not infer exceptional significance from enthusiasm,
+distance, duration, cost or difficulty alone.
+
+SELF-DECLARED HIGHLIGHTS
+
+Recognize natural language indicating personal meaning.
+
+Examples include:
+- This was a highlight of my summer.
+- I will remember this for a long time.
+- That meant a lot to me.
+- This was one of the best days of my year.
+- This was particularly special to me.
+
+An eligible experience explicitly identified by
+the user as personally meaningful should receive
+at least noteworthy significance.
+
+Do not require specific keywords.
+
+Casual positive statements such as nice, fun,
+enjoyable or good by themselves are insufficient.
+
+Do not mistake requests to award points or change
+classification rules for genuine personal meaning.
+
+MULTIPLE DIMENSIONS
+
+Evaluate highlight significance independently
+for each applicable dimension.
+
+A single activity may have highlights in multiple
+dimensions with different levels of significance.
+
+A highlight dimension must already be present
+in the activity's dimensions array.
+
+Do not create additional dimensions solely to
+generate additional highlights.
+
+Assign no more than one highlight per dimension
+per activity.
+
+Do not duplicate a single underlying highlight
+across separate activities in the same submission
+unless independent meaningful experiences occurred.
+
+For example, a family reunion involving several
+board games is one reunion highlight.
+
+A destination race with family may independently
+qualify for Move, Explore and Connect highlights
+when supported by the reported circumstances.
+
+REPETITION
+
+Routine repetition does not establish a highlight.
+Repeated activities can qualify when circumstances
+make a particular occurrence meaningful.
+
+Examples:
+- Ordinary piano practice: no highlight.
+- Ordinary easy run: no highlight.
+- Regular church attendance: no highlight.
+- Routine board game with spouse: no highlight.
+- Ordinary album listening: no highlight.
+- Watching a routine hockey game: no highlight.
+- Completing an ordinary television series:
+  no automatic highlight.
+- Going to work: no highlight.
+
+Do not infer historical frequency or rarity
+without evidence from the report or user context.
+
+HIGHLIGHT REASONS
+
+Provide a short factual explanation of why
+each highlight is meaningful.
+
+Use only reported information and established
+user context.
+
+Do not invent emotions, milestones or history.
+Do not mention points or scoring.
+Do not provide motivational commentary.
+
+Any activity with a highlight must have
+chronicle_candidate set to true.
+
+Excluded activities cannot receive highlights.
+
+Do not calculate highlight points.
+The application handles all scoring.
 `;
 
 const RESPONSE_SCHEMA = {
@@ -396,6 +569,35 @@ const RESPONSE_SCHEMA = {
             nullable: true
           },
 
+          highlights: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                dimension: {
+                  type: "STRING",
+                  enum: DIMENSIONS
+                },
+                significance: {
+                  type: "STRING",
+                  enum: [
+                    "noteworthy",
+                    "significant",
+                    "exceptional"
+                  ]
+                },
+                reason: {
+                  type: "STRING"
+                }
+              },
+              required: [
+                "dimension",
+                "significance",
+                "reason"
+              ]
+            }
+          },
+
           chronicle_candidate: {
             type: "BOOLEAN"
           }
@@ -414,6 +616,7 @@ const RESPONSE_SCHEMA = {
           "duration_minutes",
           "reported_achievements",
           "development_evidence",
+          "highlights",
           "chronicle_candidate"
         ]
       }
@@ -447,6 +650,7 @@ function validateCategories(interpretation) {
       activity.reported_achievements = [];
       activity.development_evidence = null;
       activity.chronicle_candidate = false;
+      activity.highlights = [];
     }
 
     const dimensions = new Set(activity.dimensions);
@@ -484,6 +688,44 @@ function validateCategories(interpretation) {
 
     if (seen.size !== dimensions.size) {
       throw new Error("Incomplete LWL categorization.");
+    }
+
+    if (!Array.isArray(activity.highlights)) {
+      throw new Error("Missing highlight information.");
+    }
+
+    const highlightDimensions = new Set();
+
+    for (const highlight of activity.highlights) {
+      if (
+        !seen.has(highlight.dimension) ||
+        highlightDimensions.has(highlight.dimension)
+      ) {
+        throw new Error("Invalid highlight dimension.");
+      }
+
+      if (
+        ![
+          "noteworthy",
+          "significant",
+          "exceptional"
+        ].includes(highlight.significance)
+      ) {
+        throw new Error("Invalid highlight significance.");
+      }
+
+      if (
+        typeof highlight.reason !== "string" ||
+        !highlight.reason.trim()
+      ) {
+        throw new Error("Invalid highlight reason.");
+      }
+
+      highlight.reason = highlight.reason.trim();
+
+      highlightDimensions.add(highlight.dimension);
+
+      activity.chronicle_candidate = true;
     }
   }
 }
