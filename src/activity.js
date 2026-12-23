@@ -23,67 +23,6 @@ export function renderActivityForm() {
   `;
 }
 
-function resolveActivityDate(input, now = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Toronto",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(now);
-
-  const part = type =>
-    parts.find(p => p.type === type).value;
-
-  const day = new Date(Date.UTC(
-    Number(part("year")),
-    Number(part("month")) - 1,
-    Number(part("day"))
-  ));
-
-  const text = input.trim().toLowerCase();
-
-  const weekdays = [
-    "sunday",
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday"
-  ];
-
-  const last = text.match(
-    /^(?:on\s+)?last\s+([a-z]+)\b/
-  );
-
-  const target = last
-    ? weekdays.indexOf(last[1])
-    : -1;
-
-  let offset = 0;
-
-  if (
-    /^(yesterday|last night)(?=$|[\s,:.!–—-])/
-      .test(text)
-  ) {
-    offset = 1;
-
-  } else if (
-    /^(the day before yesterday|two days ago|2 days ago)\b/
-      .test(text)
-  ) {
-    offset = 2;
-
-  } else if (target >= 0) {
-    offset =
-      (day.getUTCDay() - target + 7) % 7 || 7;
-  }
-
-  day.setUTCDate(day.getUTCDate() - offset);
-
-  return day.toISOString().slice(0, 10);
-}
-
 export async function submitActivity(request, env) {
   const form = await request.formData();
   const input = form.get("activity");
@@ -98,7 +37,20 @@ export async function submitActivity(request, env) {
     });
   }
 
-  const activityDate = resolveActivityDate(input);
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Toronto",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+
+  const part = type =>
+    date.find(p => p.type === type).value;
+
+  const activityDate =
+    part("year") + "-" +
+    part("month") + "-" +
+    part("day");
 
   const saved = await env.DB.prepare(`
     INSERT INTO activity_log
