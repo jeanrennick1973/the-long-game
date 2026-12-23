@@ -1,4 +1,7 @@
-import { DIMENSIONS } from "./lwl.js";
+import {
+  DIMENSIONS,
+  calculateDimensionScore
+} from "./lwl.js";
 
 export async function getLwlDashboard(env) {
   const year = new Intl.DateTimeFormat("en-CA", {
@@ -9,30 +12,39 @@ export async function getLwlDashboard(env) {
   const { results } = await env.DB.prepare(`
     SELECT
       dimension,
-      SUM(engagement_awarded) AS engagement
+      category,
+      subcategory,
+      engagement_awarded,
+      highlight_points,
+      rule_version
     FROM lwl_events
     WHERE character_id = 1
       AND activity_date >= ?
       AND activity_date < ?
-    GROUP BY dimension
   `).bind(
-    `${year}-01-01`,
-    `${Number(year) + 1}-01-01`
+    \`${year}-01-01\`,
+    \`${Number(year) + 1}-01-01\`
   ).all();
 
-  const scores = DIMENSIONS.map(dimension => {
-    const row = results.find(
-      r => r.dimension === dimension
-    );
+  const events = results.map(event => ({
+    ...event,
+    category:
+      event.rule_version === "0.1"
+        ? null
+        : event.category,
+    subcategory:
+      event.rule_version === "0.1"
+        ? null
+        : event.subcategory,
+    engagement_awarded:
+      Number(event.engagement_awarded || 0),
+    highlight_points:
+      Number(event.highlight_points || 0)
+  }));
 
-    return {
-      dimension,
-      engagement: Math.min(
-        50,
-        (row?.engagement || 0) / 1000
-      )
-    };
-  });
+  const scores = DIMENSIONS.map(dimension =>
+    calculateDimensionScore(dimension, events)
+  );
 
   return { year, scores };
 }
@@ -42,13 +54,43 @@ export function renderLwlDashboard(data) {
     <div class="lwl-dimension">
       <div class="lwl-label">
         <span>${score.dimension}</span>
-        <span>
-          ${score.engagement.toFixed(2)} / 50
+        <span class="lwl-total">
+          ${score.total.toFixed(2)} / 100
         </span>
       </div>
+
       <div class="lwl-track">
         <div class="lwl-fill"
-          style="width:${score.engagement / 50 * 100}%">
+          style="width:${score.total}%">
+        </div>
+      </div>
+
+      <div class="lwl-components">
+        <div>
+          <span class="lwl-component-name">
+            Engagement
+          </span>
+          <span class="lwl-component-value">
+            ${score.engagement.toFixed(2)} / 50
+          </span>
+        </div>
+
+        <div>
+          <span class="lwl-component-name">
+            Variety
+          </span>
+          <span class="lwl-component-value">
+            ${score.variety.toFixed(2)} / 30
+          </span>
+        </div>
+
+        <div>
+          <span class="lwl-component-name">
+            Highlights
+          </span>
+          <span class="lwl-component-value">
+            ${score.highlights.toFixed(2)} / 20
+          </span>
         </div>
       </div>
     </div>
@@ -58,9 +100,6 @@ export function renderLwlDashboard(data) {
     <section class="lwl-panel">
       <h2>Life Well Lived</h2>
       <p class="lwl-year">${data.year}</p>
-      <p class="lwl-caption">
-        Engagement
-      </p>
       ${rows}
     </section>
   `;
@@ -84,28 +123,37 @@ export const LWL_CSS = `
   .lwl-year {
     text-align: center;
     color: #a7adb7;
-    margin: 6px 0 20px;
-  }
-
-  .lwl-caption {
-    color: #a7adb7;
-    font-size: 0.8rem;
+    margin: 6px 0 24px;
   }
 
   .lwl-dimension {
-    margin: 14px 0;
+    margin: 20px 0;
+    padding-bottom: 16px;
+    border-bottom: 1px solid #343943;
+  }
+
+  .lwl-dimension:last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: none;
   }
 
   .lwl-label {
     display: flex;
     justify-content: space-between;
-    font-size: 0.9rem;
-    color: #c5ced8;
-    margin-bottom: 6px;
+    align-items: center;
+    font-size: 1rem;
+    color: #d6dce4;
+    margin-bottom: 8px;
+  }
+
+  .lwl-total {
+    color: #cda77c;
+    font-weight: 600;
   }
 
   .lwl-track {
-    height: 6px;
+    height: 7px;
     background: #343943;
     border-radius: 4px;
     overflow: hidden;
@@ -115,5 +163,29 @@ export const LWL_CSS = `
     height: 100%;
     background: #80b5a0;
     border-radius: 4px;
+  }
+
+  .lwl-components {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-top: 10px;
+  }
+
+  .lwl-components > div {
+    display: flex;
+    flex-direction: column;
+    text-align: center;
+    gap: 4px;
+  }
+
+  .lwl-component-name {
+    font-size: 0.73rem;
+    color: #a7adb7;
+  }
+
+  .lwl-component-value {
+    font-size: 0.8rem;
+    color: #c5ced8;
   }
 `;
