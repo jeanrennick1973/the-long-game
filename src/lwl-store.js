@@ -195,12 +195,7 @@ export async function prepareLwlEvents(
         dimension
       );
 
-            console.log("HIGHLIGHT DEBUG", JSON.stringify({
-        activityIndex: index,
-        dimension,
-        highlights: item.highlights,
-        calculatedPoints: highlightPoints
-      }));
+
 
       const event = {
         activity_id: activity.id,
