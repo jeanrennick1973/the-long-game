@@ -9,19 +9,47 @@ import { isValidCategory } from "./catalogue.js";
 
 const RULE_VERSION = "0.2";
 
+const HIGHLIGHT_POINTS = {
+  noteworthy: 2,
+  significant: 5,
+  exceptional: 10
+};
+
+function getHighlightPoints(item, dimension) {
+  if (!Array.isArray(item.highlights)) {
+    return 0;
+  }
+
+  const highlight = item.highlights.find(
+    entry => entry.dimension === dimension
+  );
+
+  if (!highlight) {
+    return 0;
+  }
+
+  const points =
+    HIGHLIGHT_POINTS[highlight.significance];
+
+  if (!Number.isFinite(points)) {
+    throw new Error(
+      "Invalid highlight significance."
+    );
+  }
+
+  return points;
+}
+
 function getCountingKey(
   dimension,
   category,
   subcategory,
   base
 ) {
-  // All routine movement shares one allowance.
   if (dimension === "Move" && base === 100) {
     return JSON.stringify(["Move", "routine"]);
   }
 
-  // Different creative practices and relationships
-  // have independent diminishing returns.
   if (
     dimension === "Create" ||
     dimension === "Connect"
@@ -121,6 +149,7 @@ export async function prepareLwlEvents(
       }
 
       const category = matches[0].category;
+
       const subcategory =
         matches[0].subcategory || null;
 
@@ -161,6 +190,11 @@ export async function prepareLwlEvents(
 
       counts.set(key, previousCount + 1);
 
+      const highlightPoints = getHighlightPoints(
+        item,
+        dimension
+      );
+
       const event = {
         activity_id: activity.id,
         activity_index: index,
@@ -171,7 +205,7 @@ export async function prepareLwlEvents(
         subcategory,
         base_engagement: base,
         engagement_awarded: awarded,
-        highlight_points: 0,
+        highlight_points: highlightPoints,
         rule_version: RULE_VERSION
       };
 
