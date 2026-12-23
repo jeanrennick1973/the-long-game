@@ -20,6 +20,37 @@ export const XP_VALUES = {
   exceptional: 750
 };
 
+export const DEVELOPMENT_REQUIRED = 20;
+
+const DEVELOPMENT_UNITS = new Map([
+  ["practice", 1],
+  ["improvement", 5],
+  ["mastery", 20],
+  ["completion", 30],
+  ["major", 40],
+  ["exceptional", 60]
+]);
+
+function developmentFor(activity, attribute) {
+  let best = 0;
+
+  for (const item of activity.development ?? []) {
+    if (
+      item.attribute !== attribute ||
+      !item.evidence?.trim()
+    ) {
+      continue;
+    }
+
+    const units =
+      DEVELOPMENT_UNITS.get(item.tier) ?? 0;
+
+    best = Math.max(best, units);
+  }
+
+  return best;
+}
+
 export function applyProgress(
   attribute,
   xpAwarded = 0,
@@ -58,7 +89,7 @@ export function applyProgress(
 
   while (
     xp >= XP_REQUIRED[rank] &&
-    banked_development >= 1
+        banked_development >= DEVELOPMENT_REQUIRED
   ) {
     if (rank === "Diamond" && level === 9) {
       break;
@@ -67,7 +98,7 @@ export function applyProgress(
     const previous = { rank, level };
 
     xp -= XP_REQUIRED[rank];
-    banked_development--;
+        banked_development -= DEVELOPMENT_REQUIRED;
 
     if (level === 9) {
       rank = RANKS[RANKS.indexOf(rank) + 1];
@@ -148,7 +179,10 @@ export function allocateRewards(interpretation) {
       rewards.push({
         attribute,
         xp_awarded: shares[index],
-        development_awarded: 0,
+                development_awarded: developmentFor(
+          activity,
+          attribute
+        ),
         reason: activity.title,
         rule_version: "0.1"
       });
