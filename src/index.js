@@ -24,11 +24,18 @@ import {
   JOURNAL_CSS
 } from "./journal.js";
 
+import {
+  getChronicle,
+  renderChronicle,
+  CHRONICLE_CSS
+} from "./chronicle.js";
+
 function navigation(active) {
   const links = [
     { path: "/", label: "Home" },
     { path: "/character", label: "Character" },
     { path: "/journal", label: "Journal" },
+        { path: "/chronicle", label: "Chronicle" },
     { path: "/lwl", label: "LWL" }
   ];
 
@@ -189,6 +196,7 @@ function page(content, status = 200) {
     ${ACTIVITY_CSS}
     ${LWL_CSS}
     ${JOURNAL_CSS}
+        ${CHRONICLE_CSS}
 
   </style>
 </head>
@@ -353,6 +361,18 @@ export default {
         return page(`
           ${navigation("/journal")}
           ${renderJournal(journal)}
+        `);
+      }
+
+            if (
+        url.pathname === "/chronicle" &&
+        request.method === "GET"
+      ) {
+        const chronicle = await getChronicle(env);
+
+        return page(`
+          ${navigation("/chronicle")}
+          ${renderChronicle(chronicle)}
         `);
       }
 
