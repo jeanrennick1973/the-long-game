@@ -18,6 +18,35 @@ import {
   LWL_CSS
 } from "./lwl-dashboard.js";
 
+import {
+  getJournal,
+  renderJournal,
+  JOURNAL_CSS
+} from "./journal.js";
+
+function navigation(active) {
+  const links = [
+    { path: "/", label: "Home" },
+    { path: "/character", label: "Character" },
+    { path: "/journal", label: "Journal" },
+    { path: "/lwl", label: "LWL" }
+  ];
+
+  return `
+    <nav class="navigation" aria-label="Main navigation">
+      ${links.map(link => `
+        <a
+          href="${link.path}"
+          class="${active === link.path ? "active" : ""}"
+          ${active === link.path ? 'aria-current="page"' : ""}
+        >
+          ${link.label}
+        </a>
+      `).join("")}
+    </nav>
+  `;
+}
+
 function page(content, status = 200) {
   return new Response(`<!DOCTYPE html>
 <html lang="en">
@@ -27,30 +56,32 @@ function page(content, status = 200) {
   <meta name="theme-color" content="#181c24">
   <title>The Long Game</title>
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
 
     body {
       margin: 0;
       min-height: 100dvh;
-      display: grid;
-      place-items: center;
       background: radial-gradient(
         ellipse at center, #292e38, #181c24 75%
       );
+      background-attachment: fixed;
       color: #cda77c;
       font-family: Georgia, serif;
       text-align: center;
     }
 
     main {
-      padding: 24px;
+      padding: 32px 20px;
       width: 100%;
       max-width: 480px;
+      margin: 0 auto;
     }
 
     svg {
-      width: 80px;
-      height: 96px;
+      width: 64px;
+      height: 77px;
     }
 
     h1 {
@@ -58,6 +89,7 @@ function page(content, status = 200) {
       font-weight: normal;
       letter-spacing: 0.18em;
       text-transform: uppercase;
+      margin: 18px 0 8px;
     }
 
     p {
@@ -67,6 +99,37 @@ function page(content, status = 200) {
 
     .tagline {
       font-style: italic;
+      margin: 8px 0 24px;
+    }
+
+    .navigation {
+      display: flex;
+      justify-content: space-evenly;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      border-top: 1px solid #49433d;
+      border-bottom: 1px solid #49433d;
+      margin: 24px 0 28px;
+      padding: 4px 0;
+    }
+
+    .navigation a {
+      color: #a7adb7;
+      text-decoration: none;
+      padding: 12px 8px;
+      font-size: 0.9rem;
+      border-bottom: 2px solid transparent;
+      transition: color 0.2s;
+    }
+
+    .navigation a:hover {
+      color: #e0bf99;
+    }
+
+    .navigation a.active {
+      color: #cda77c;
+      border-bottom-color: #cda77c;
     }
 
     .button, button {
@@ -98,23 +161,42 @@ function page(content, status = 200) {
       margin-top: 28px;
     }
 
+    .sign-out {
+      margin-top: 36px;
+    }
+
+    .sign-out button {
+      background: transparent;
+      border: none;
+      color: #8c939f;
+      font-size: 0.85rem;
+      padding: 10px;
+      margin: 0 auto;
+    }
+
+    .sign-out button:hover {
+      color: #cda77c;
+    }
+
     .footer {
-      margin-top: 48px;
+      margin-top: 36px;
       font-size: 11px;
       letter-spacing: 0.2em;
       color: #777e89;
     }
+
     ${CHARACTER_CSS}
-${ACTIVITY_CSS}
-${LWL_CSS}
-    
-    
+    ${ACTIVITY_CSS}
+    ${LWL_CSS}
+    ${JOURNAL_CSS}
+
   </style>
 </head>
 <body>
   <main>
     <svg viewBox="0 0 80 96" fill="none"
-         stroke="currentColor">
+         stroke="currentColor"
+         aria-hidden="true">
       <path d="M40 5 L72 17 V47 Q72 73 40 90 Q8 73 8 47 V17 Z"
         stroke-width="2"/>
       <path d="M40 16 L61 25 V47 Q61 65 40 78 Q19 65 19 47 V25 Z"
@@ -155,11 +237,15 @@ export default {
       }
 
       const url = new URL(request.url);
-      const authenticated = await validSession(request, env);
+
+      const authenticated =
+        await validSession(request, env);
 
       if (!authenticated) {
-        if (url.pathname !== "/" ||
-            request.method !== "GET") {
+        if (
+          url.pathname !== "/" ||
+          request.method !== "GET"
+        ) {
           return new Response("Unauthorized", {
             status: 401
           });
@@ -173,36 +259,112 @@ export default {
         `);
       }
 
-      if (url.pathname === "/activity" &&
-          request.method === "POST") {
+      if (
+        url.pathname === "/activity" &&
+        request.method === "POST"
+      ) {
         return await submitActivity(request, env);
       }
-      
-      if (url.pathname === "/" &&
-          request.method === "GET") {
 
-        const character = await getCharacter(env);
-const lwl = await getLwlDashboard(env);
+      if (
+        url.pathname === "/" &&
+        request.method === "GET"
+      ) {
+        const submitted =
+          url.searchParams.get("submitted");
+
+        let notice = "";
+
+        if (submitted === "1") {
+          notice = `
+            <p class="submission-notice">
+              Entry recorded.
+            </p>
+          `;
+        }
+
+        if (submitted === "interpreted") {
+          notice = `
+            <p class="submission-notice">
+              Entry saved. Rewards pending.
+            </p>
+          `;
+        }
+
+        if (submitted === "pending") {
+          notice = `
+            <p class="submission-notice">
+              Entry saved. Interpretation pending.
+            </p>
+          `;
+        }
 
         return page(`
-                    ${renderCharacter(character)}
-                    ${renderLwlDashboard(lwl)}
+          ${navigation("/")}
 
-          ${url.searchParams.get("submitted") === "1"
-            ? '<p class="submission-notice">Activity recorded. Rewards applied.</p>'
-            : url.searchParams.get("submitted") === "interpreted"
-            ? '<p class="submission-notice">Activity interpreted. Rewards pending.</p>'
-            : url.searchParams.get("submitted") === "pending"
-            ? '<p class="submission-notice">Activity saved. AI interpretation pending.</p>'
-            : ""}
+          ${notice}
 
           ${renderActivityForm()}
 
-          <form method="POST" action="/auth/logout">
-            <button class="secondary" type="submit">
+          <form
+            class="sign-out"
+            method="POST"
+            action="/auth/logout"
+          >
+            <button type="submit">
               Sign out
             </button>
           </form>
+        `);
+      }
+
+      if (
+        url.pathname === "/character" &&
+        request.method === "GET"
+      ) {
+        const character = await getCharacter(env);
+
+        return page(`
+          ${navigation("/character")}
+          ${renderCharacter(character)}
+        `);
+      }
+
+      if (
+        url.pathname === "/journal" &&
+        request.method === "GET"
+      ) {
+        const requestedPage = Number(
+          url.searchParams.get("page") || 1
+        );
+
+        const journalPage =
+          Number.isSafeInteger(requestedPage) &&
+          requestedPage > 0 &&
+          requestedPage <= 10000
+            ? requestedPage
+            : 1;
+
+        const journal = await getJournal(
+          env,
+          journalPage
+        );
+
+        return page(`
+          ${navigation("/journal")}
+          ${renderJournal(journal)}
+        `);
+      }
+
+      if (
+        url.pathname === "/lwl" &&
+        request.method === "GET"
+      ) {
+        const lwl = await getLwlDashboard(env);
+
+        return page(`
+          ${navigation("/lwl")}
+          ${renderLwlDashboard(lwl)}
         `);
       }
 
