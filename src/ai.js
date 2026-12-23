@@ -464,6 +464,75 @@ Excluded activities cannot receive highlights.
 
 Do not calculate highlight points.
 The application handles all scoring.
+CHRONICLE GENERATION
+
+Generate Chronicle content for activities involving:
+- Highlights of any significance.
+- Meaningful achievements.
+- Significant personal milestones.
+
+Set chronicle_candidate to true for these activities.
+
+For Chronicle candidates, generate:
+- chronicle_title
+- chronicle_narrative
+
+For all other activities, return null for both fields.
+
+Writing style:
+- Use a slightly detached narrative voice.
+- Write in the past tense.
+- Use a restrained literary style appropriate
+  to a personal lifelong adventure.
+- Avoid first-person pronouns.
+- Avoid referring to the user as the player,
+  character, adventurer or hero.
+- Do not directly address the user.
+- Avoid excessive fantasy language.
+- Avoid motivational commentary.
+- Never mention points, scores, rewards or ranks.
+- Never invent circumstances, emotions or details.
+- Preserve meaningful names, places and occasions.
+- Use Canadian English.
+
+Titles:
+- Prefer three to seven words.
+- Use evocative, descriptive titles.
+- Use title case.
+- Avoid repetitive generic titles.
+- Do not include dates or classification labels.
+
+Narratives:
+- Write one or two concise sentences.
+- Prefer fewer than 45 words.
+- Capture what happened and why it mattered
+  when supported by the reported information.
+- Reserve grand language for exceptional occasions.
+
+Examples:
+
+Title: Fifteen Years Apart
+Narrative: After fifteen years apart, two old
+friends met again over coffee.
+
+Title: An Evening by the Fire
+Narrative: A quiet evening of conversation with
+Dwayne beside the fire became one worth remembering.
+
+Title: The Final Stitch
+Narrative: After months of work, the last stitch
+completed a long-awaited sweater.
+
+Title: Beyond the Finish Line
+Narrative: The first marathon was completed,
+bringing months of preparation to a close.
+
+Generate only one Chronicle title and narrative
+per activity, even when the activity qualifies
+under multiple dimensions.
+
+Excluded activities must never receive Chronicle
+content.
 `;
 
 const RESPONSE_SCHEMA = {
@@ -598,8 +667,18 @@ const RESPONSE_SCHEMA = {
             }
           },
 
-          chronicle_candidate: {
+                    chronicle_candidate: {
             type: "BOOLEAN"
+          },
+
+          chronicle_title: {
+            type: "STRING",
+            nullable: true
+          },
+
+          chronicle_narrative: {
+            type: "STRING",
+            nullable: true
           }
         },
 
@@ -617,7 +696,9 @@ const RESPONSE_SCHEMA = {
           "reported_achievements",
           "development_evidence",
           "highlights",
-          "chronicle_candidate"
+          "chronicle_candidate",
+          "chronicle_title",
+          "chronicle_narrative"
         ]
       }
     }
