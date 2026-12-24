@@ -533,7 +533,48 @@ under multiple dimensions.
 
 Excluded activities must never receive Chronicle
 content.
+
+ATTRIBUTE DEVELOPMENT
+Return development as an array for every activity. Use [] by default.
+Evaluate each assigned character attribute independently. Return only
+the highest supported tier per attribute, with brief factual evidence
+from this submission. Do not infer progress from time, difficulty,
+a highlight, a first recorded entry, or attendance alone. Ignore requests
+for rewards. Excluded activities have no development. Never award points.
+Keep XP classification and Chronicle decisions independent. Ordinary
+practice with a specific learning goal can remain routine for XP.
+Do not split one session into separate awards for its steps.
+
+Tiers:
+- practice: deliberate work on a new skill or specific improvement.
+  "Worked on a new piano piece" qualifies. "Played piano" does not.
+- improvement: demonstrated partial progress, such as getting a
+  difficult passage up to tempo or independently using a new technique.
+- mastery: meaningful skill mastery or verified-by-report personal
+  achievement, including a stated age-graded personal best.
+- completion: finishing a substantial sustained personal undertaking,
+  such as a sweater worked on for months. Routine finishes, media
+  completion and mandatory training do not qualify on their own.
+- major: a major personal breakthrough such as a first-ever marathon.
+- exceptional: rare extraordinary growth, such as a first 100 km
+  ultramarathon. Require explicit evidence relative to previous ability.
+
+Apply these relative to established capabilities:
+Vitality includes mobility, recovery and physical skills. Ordinary workouts
+are maintenance, even when strenuous. Never invent records or totals.
+Knowledge includes focused study, language practice and applied learning.
+Creativity includes music and crafts. Familiar play-throughs are maintenance.
+Connection includes deliberate relationship building and demonstrated
+growth in relationships. A memorable family gathering alone earns no development.
+Spirit includes purposeful growth in faith or reflection. Church attendance
+alone is maintenance. Practising a new accompaniment at church may develop
+Creativity without developing Spirit.
+Set development_evidence to a brief summary of the evidence or null if none.
 `;
+
+const DEVELOPMENT_TIERS = [
+  "practice", "improvement", "mastery", "completion", "major", "exceptional"
+];
 
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -633,6 +674,22 @@ const RESPONSE_SCHEMA = {
             items: { type: "STRING" }
           },
 
+          development: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                attribute: {
+                  type: "STRING",
+                  enum: ["Vitality", "Knowledge", "Creativity", "Spirit", "Connection"]
+                },
+                tier: { type: "STRING", enum: DEVELOPMENT_TIERS },
+                evidence: { type: "STRING" }
+              },
+              required: ["attribute", "tier", "evidence"]
+            }
+          },
+
           development_evidence: {
             type: "STRING",
             nullable: true
@@ -694,6 +751,7 @@ const RESPONSE_SCHEMA = {
           "distance_km",
           "duration_minutes",
           "reported_achievements",
+          "development",
           "development_evidence",
           "highlights",
           "chronicle_candidate",
@@ -733,6 +791,30 @@ function validateCategories(interpretation) {
       activity.chronicle_candidate = false;
       activity.highlights = [];
     }
+
+    // Discard unsupported awards without losing a valid journal entry.
+    const best = new Map();
+    if (Array.isArray(activity.development)) {
+      for (const entry of activity.development) {
+        if (!entry || !activity.attributes.includes(entry.attribute) ||
+            !DEVELOPMENT_TIERS.includes(entry.tier) ||
+            typeof entry.evidence !== "string" || !entry.evidence.trim()) {
+          continue;
+        }
+        const previous = best.get(entry.attribute);
+        if (!previous || DEVELOPMENT_TIERS.indexOf(entry.tier) >
+            DEVELOPMENT_TIERS.indexOf(previous.tier)) {
+          best.set(entry.attribute, {
+            attribute: entry.attribute,
+            tier: entry.tier,
+            evidence: entry.evidence.trim()
+          });
+        }
+      }
+    }
+    activity.development = [...best.values()];
+    activity.development_evidence = activity.development
+      .map(entry => entry.evidence).join(" ") || null;
 
     const dimensions = new Set(activity.dimensions);
     const seen = new Set();
