@@ -1,6 +1,4 @@
-const RANKS = [
-  "Iron", "Bronze", "Silver", "Gold", "Diamond"
-];
+import { RANKS, XP_REQUIRED, DEVELOPMENT_REQUIRED } from "./rewards.js";
 
 const RANK_COLORS = {
   Iron: "#a7adb7",
@@ -8,14 +6,6 @@ const RANK_COLORS = {
   Silver: "#c5ced8",
   Gold: "#e2c36d",
   Diamond: "#a8d9ed"
-};
-
-const XP_REQUIRED = {
-  Iron: 1000,
-  Bronze: 2000,
-  Silver: 4000,
-  Gold: 8000,
-  Diamond: 16000
 };
 
 const ATTRIBUTE_COLORS = {
@@ -121,9 +111,10 @@ export async function getCharacter(env) {
 
 function renderAttribute(attribute) {
   const required = XP_REQUIRED[attribute.rank];
-  const progress = Math.max(0, Math.min(
-    100, attribute.xp / required * 100
-  ));
+  const xp = Math.max(0, attribute.xp);
+  const units = Math.max(0, attribute.banked_development ?? 0);
+  const development = units * 100 / DEVELOPMENT_REQUIRED;
+  const maxed = attribute.rank === "Diamond" && attribute.level === 9;
 
   const color = ATTRIBUTE_COLORS[attribute.name];
   const rankColor = RANK_COLORS[attribute.rank];
@@ -140,21 +131,23 @@ function renderAttribute(attribute) {
         </span>
       </div>
 
-      <div class="xp-track">
-        <div class="xp-fill"
-             style="width:${progress}%;background:${color}">
+      ${maxed ? '<div class="attribute-details">Maximum level</div>' : `
+        <div class="attribute-details">
+          <span>XP</span>
+          <span>${xp.toLocaleString("en-CA")} / ${required.toLocaleString("en-CA")}</span>
         </div>
-      </div>
+        <div class="xp-track" aria-hidden="true">
+          <div class="xp-fill" style="width:${Math.min(100, xp / required * 100)}%;background:${color}"></div>
+        </div>
 
-      <div class="attribute-details">
-        <span>
-          ${attribute.xp.toLocaleString("en-CA")} /
-          ${required.toLocaleString("en-CA")} XP
-        </span>
-        <span>
-          Development: ${attribute.banked_development}
-        </span>
-      </div>
+        <div class="attribute-details">
+          <span>Development</span>
+          <span>${development.toLocaleString("en-CA")}%${development > 100 ? " banked" : ""}</span>
+        </div>
+        <div class="xp-track" aria-hidden="true">
+          <div class="xp-fill" style="width:${Math.min(100, development)}%;background:${color}"></div>
+        </div>
+      `}
     </div>
   `;
 }
@@ -177,6 +170,7 @@ export function renderCharacter(character) {
         </div>
       </div>
 
+      <p class="progress-note">Each level takes both XP and 100% development. Extra progress carries over.</p>
       <div class="attributes">
         ${character.attributes.map(renderAttribute).join("")}
       </div>
@@ -215,6 +209,8 @@ export const CHARACTER_CSS = `
     font-size: 14px;
   }
 
+  .progress-note { font-size: 13px; margin: 16px 0; }
+
   .attributes {
     margin-top: 24px;
   }
@@ -252,8 +248,9 @@ export const CHARACTER_CSS = `
     display: flex;
     justify-content: space-between;
     gap: 8px;
-    margin-top: 7px;
-    font-size: 11px;
+    margin: 9px 0 5px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
     color: #a7adb7;
   }
 `;
