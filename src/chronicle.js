@@ -80,21 +80,22 @@ function getDistinctions(activity) {
 // Evaluate logged distances in date order. Each rule fires once per
 // calendar year. The Chronicle is read-only, so reopening it cannot
 // duplicate rewards or modify the underlying journal.
-const RUNNING_MILESTONES = [
-  {
-    metric: "longest",
-    metres: 10000,
-    label: "First 10 km run of the year",
-    title: "The First Ten",
-    narrative: "The year’s first logged run of at least 10 km was completed."
-  },
-  {
-    metric: "total",
-    metres: 100000,
-    label: "100 km run this year",
-    title: "A Hundred Kilometres",
-    narrative: "With this run, the year’s logged distance reached 100 km."
-  }
+// Ascending kilometres. A longer run satisfies every shorter threshold.
+const SINGLE_RUN = [
+  [5, "Minor", "The First Five"],
+  [10, "Minor", "The First Ten"],
+  [15, "Minor", "Fifteen Kilometres"],
+  [21.1, "Significant", "Half Marathon Distance"],
+  [30, "Significant", "Thirty Kilometres"],
+  [42.2, "Major", "Marathon Distance"],
+  [50, "Major", "Fifty in One Run"],
+  [100, "Exceptional", "A Hundred in One Run"]
+];
+
+const ANNUAL_DISTANCE = [
+  [50, "Minor"], [100, "Minor"], [250, "Minor"],
+  [500, "Significant"], [750, "Significant"],
+  [1000, "Major"], [1500, "Major"], [2000, "Exceptional"]
 ];
 
 function runningMilestones(activity, stats) {
@@ -109,16 +110,33 @@ function runningMilestones(activity, stats) {
   }
 
   const metres = Math.round(km * 1000);
-  const next = {
-    longest: Math.max(stats.longest, metres),
-    total: stats.total + metres
-  };
-
-  const crossed = RUNNING_MILESTONES.filter(rule =>
-    stats[rule.metric] < rule.metres &&
-    next[rule.metric] >= rule.metres
+  const crossed = [];
+  const single = SINGLE_RUN.findLast(([distance]) =>
+    metres >= distance * 1000 && stats.longest < distance * 1000
   );
-  Object.assign(stats, next);
+  if (single) {
+    const [distance, tier, title] = single;
+    crossed.push({
+      title,
+      label: `${tier} · First ${distance} km run of the year`,
+      narrative: `For the first time this year, a logged run reached ${distance} km.`
+    });
+  }
+  stats.longest = Math.max(stats.longest, metres);
+
+  const previous = stats.total;
+  stats.total += metres;
+  for (const [distance, tier] of ANNUAL_DISTANCE) {
+    const threshold = distance * 1000;
+    if (previous < threshold && stats.total >= threshold) {
+      const text = distance.toLocaleString("en-CA") + " km";
+      crossed.push({
+        title: distance === 100 ? "A Hundred Kilometres" : text + " This Year",
+        label: tier + " · " + text + " run this year",
+        narrative: "The year’s logged running distance reached " + text + "."
+      });
+    }
+  }
   return crossed;
 }
 
@@ -202,7 +220,7 @@ export async function getChronicle(env) {
 
       const title =
         activity.chronicle_title?.trim() ||
-        milestones.at(-1)?.title ||
+        milestones[0]?.title ||
         activity.title ||
         "A Moment Remembered";
 
