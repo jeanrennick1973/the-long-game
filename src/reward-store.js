@@ -1,3 +1,5 @@
+import { annualRunningRewards } from "./running-milestones.js";
+
 import {
   allocateRewards,
   applyProgress
@@ -39,6 +41,10 @@ export async function processRewards(activityId, env) {
     FROM attributes
     WHERE character_id = ?
   `).bind(activity.character_id).all();
+
+  // Read the attribute revision before milestone history so a concurrent
+  // award conflicts with the revision check in the atomic batch.
+  rewards.push(...await annualRunningRewards(activity, interpretation, env));
 
   const statements = [
     env.DB.prepare(`
