@@ -1,3 +1,4 @@
+import { characterRank } from "./character.js";
 import { annualRunningRewards } from "./running-milestones.js";
 
 import {
@@ -44,7 +45,9 @@ export async function processRewards(activityId, env) {
 
   // Read the attribute revision before milestone history so a concurrent
   // award conflicts with the revision check in the atomic batch.
-  rewards.push(...await annualRunningRewards(activity, interpretation, env));
+  const bonuses = await annualRunningRewards(activity, interpretation, env);
+  const ordinaryCount = rewards.length;
+  rewards.push(...bonuses);
 
   const statements = [
     env.DB.prepare(`
@@ -55,6 +58,8 @@ export async function processRewards(activityId, env) {
   ];
 
   const advancements = [];
+  const rankBefore = characterRank(attributes);
+  const ordinary = [];
 
   for (const attribute of attributes) {
     const relevant = rewards.filter(
@@ -76,6 +81,16 @@ export async function processRewards(activityId, env) {
     const updated = applyProgress(
       attribute, xp, development
     );
+
+    const base = rewards.slice(0, ordinaryCount)
+      .filter(r => r.attribute === attribute.name);
+    if (base.length) {
+      ordinary.push({
+        attribute: attribute.name,
+        xp: base.reduce((sum, r) => sum + r.xp_awarded, 0),
+        units: base.reduce((sum, r) => sum + r.development_awarded, 0)
+      });
+    }
 
     for (const advancement of updated.advancements) {
       advancements.push({
@@ -135,12 +150,28 @@ export async function processRewards(activityId, env) {
 
   statements.push(...lwl.statements);
 
+  // Commit a snapshot with the awards. Refreshes never rerun scoring.
+  const rankAfter = characterRank(attributes.map(attribute =>
+    advancements.findLast(a => a.attribute === attribute.name)?.to ?? attribute
+  ));
+  interpretation.receipt = {
+    ordinary,
+    bonuses: bonuses.map(b => ({
+      attribute: b.attribute,
+      label: b.reason.replace(/^Annual running milestone · /, ""),
+      xp: b.xp_awarded,
+      units: b.development_awarded
+    })),
+    advancements,
+    promotion: rankAfter !== rankBefore ? rankAfter : null
+  };
+
   statements.push(
     env.DB.prepare(`
       UPDATE activity_log
-      SET status = 'rewarded'
+      SET status = 'rewarded', interpreted_data = ?
       WHERE id = ?
-    `).bind(activityId)
+    `).bind(JSON.stringify(interpretation), activityId)
   );
 
   await env.DB.batch(statements);

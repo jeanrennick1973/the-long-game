@@ -24,7 +24,7 @@ const ATTRIBUTE_ORDER = [
   "Connection"
 ];
 
-const ROMAN = [
+export const ROMAN = [
   "0", "I", "II", "III", "IV",
   "V", "VI", "VII", "VIII", "IX"
 ];
@@ -65,7 +65,7 @@ function characterAge(birthDate) {
   return age;
 }
 
-function characterRank(attributes) {
+export function characterRank(attributes) {
   const ranks = attributes
     .map(a => RANKS.indexOf(a.rank))
     .sort((a, b) => b - a);

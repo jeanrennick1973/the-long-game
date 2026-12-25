@@ -30,6 +30,8 @@ import {
   CHRONICLE_CSS
 } from "./chronicle.js";
 
+import { rewardNotice, NOTICE_CSS } from "./reward-notice.js";
+
 function navigation(active) {
   const links = [
     { path: "/", label: "Home" },
@@ -194,6 +196,7 @@ function page(content, status = 200) {
 
     ${CHARACTER_CSS}
     ${ACTIVITY_CSS}
+    ${NOTICE_CSS}
     ${LWL_CSS}
     ${JOURNAL_CSS}
         ${CHRONICLE_CSS}
@@ -284,11 +287,7 @@ export default {
         let notice = "";
 
         if (submitted === "1") {
-          notice = `
-            <p class="submission-notice">
-              Entry recorded.
-            </p>
-          `;
+          notice = await rewardNotice(env, url.searchParams.get("entry"));
         }
 
         if (submitted === "interpreted") {

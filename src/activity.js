@@ -108,7 +108,7 @@ export async function submitActivity(request, env) {
   return new Response(null, {
     status: 303,
     headers: {
-      Location: "/?submitted=1",
+      Location: "/?submitted=1&entry=" + activityId,
       "Cache-Control": "no-store"
     }
   });
