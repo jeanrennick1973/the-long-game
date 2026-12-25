@@ -77,6 +77,51 @@ function getDistinctions(activity) {
   return distinctions;
 }
 
+// Evaluate logged distances in date order. Each rule fires once per
+// calendar year. The Chronicle is read-only, so reopening it cannot
+// duplicate rewards or modify the underlying journal.
+const RUNNING_MILESTONES = [
+  {
+    metric: "longest",
+    metres: 10000,
+    label: "First 10 km run of the year",
+    title: "The First Ten",
+    narrative: "The year’s first logged run of at least 10 km was completed."
+  },
+  {
+    metric: "total",
+    metres: 100000,
+    label: "100 km run this year",
+    title: "A Hundred Kilometres",
+    narrative: "With this run, the year’s logged distance reached 100 km."
+  }
+];
+
+function runningMilestones(activity, stats) {
+  const km = activity.distance_km;
+  if (!Number.isFinite(km) || km <= 0 ||
+      !activity.lwl_categories?.some(entry =>
+        entry.dimension === "Move" &&
+        entry.category === "endurance" &&
+        entry.subcategory === "running"
+      )) {
+    return [];
+  }
+
+  const metres = Math.round(km * 1000);
+  const next = {
+    longest: Math.max(stats.longest, metres),
+    total: stats.total + metres
+  };
+
+  const crossed = RUNNING_MILESTONES.filter(rule =>
+    stats[rule.metric] < rule.metres &&
+    next[rule.metric] >= rule.metres
+  );
+  Object.assign(stats, next);
+  return crossed;
+}
+
 export async function getChronicle(env) {
   const { results } = await env.DB.prepare(`
     SELECT
@@ -96,7 +141,16 @@ export async function getChronicle(env) {
 
   const months = new Map();
 
-  for (const row of results) {
+  let year;
+  let stats;
+
+  // Count oldest first, then restore newest-first display order.
+  for (const row of results.reverse()) {
+    const entryYear = row.activity_date.slice(0, 4);
+    if (entryYear !== year) {
+      year = entryYear;
+      stats = { longest: 0, total: 0 };
+    }
     let interpretation;
 
     try {
@@ -111,12 +165,24 @@ export async function getChronicle(env) {
       continue;
     }
 
+    const submission = [];
     for (const activity of interpretation.activities) {
       if (activity.classification === "excluded") {
         continue;
       }
 
+      const milestones = runningMilestones(activity, stats);
       const distinctions = getDistinctions(activity);
+      if (milestones.length) {
+        // Replace the generic milestone marker with specific labels.
+        const generic = distinctions.findIndex(d => d.type === "milestone");
+        if (generic >= 0) distinctions.splice(generic, 1);
+        for (const rule of milestones) {
+          distinctions.push({
+            type: "milestone", symbol: "◇", label: rule.label
+          });
+        }
+      }
 
       if (
         !activity.chronicle_candidate &&
@@ -136,11 +202,13 @@ export async function getChronicle(env) {
 
       const title =
         activity.chronicle_title?.trim() ||
+        milestones.at(-1)?.title ||
         activity.title ||
         "A Moment Remembered";
 
       const narrative =
         activity.chronicle_narrative?.trim() ||
+        milestones.map(rule => rule.narrative).join(" ") ||
         activity.description ||
         activity.highlights?.[0]?.reason ||
         "";
@@ -149,7 +217,7 @@ export async function getChronicle(env) {
         ...new Set(activity.dimensions || [])
       ];
 
-      months.get(monthKey).entries.push({
+      submission.push({
         date: row.activity_date,
         title,
         narrative,
@@ -157,10 +225,16 @@ export async function getChronicle(env) {
         distinctions
       });
     }
+    if (submission.length) {
+      const month = months.get(row.activity_date.slice(0, 7));
+      month.entries.push(...submission.reverse());
+    }
   }
 
   return {
-    months: Array.from(months.values())
+    months: Array.from(months.values()).reverse().map(month => ({
+      ...month, entries: month.entries.reverse()
+    }))
   };
 }
 
