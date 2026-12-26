@@ -519,13 +519,9 @@ Title: An Evening by the Fire
 Narrative: A quiet evening of conversation with
 Dwayne beside the fire became one worth remembering.
 
-Title: The Final Stitch
-Narrative: After months of work, the last stitch
-completed a long-awaited sweater.
-
-Title: Beyond the Finish Line
-Narrative: The first marathon was completed,
-bringing months of preparation to a close.
+Never borrow facts from examples. "Finally" does not establish
+how long something took. Only mention a timeline, emotion or
+preparation when explicitly reported for that specific activity.
 
 Generate only one Chronicle title and narrative
 per activity, even when the activity qualifies
@@ -535,6 +531,17 @@ Excluded activities must never receive Chronicle
 content.
 
 SESSION AND COMPLETION FACTS
+Separate clauses before interpreting them. Bind each verb to its own
+object. Never transfer a finish, duration, achievement or emotion to
+an adjacent activity. Apply this to titles, descriptions, achievements,
+development, classification, highlights and Chronicle fields alike.
+For example "worked on my puzzle and finished sewing a dress" means
+a puzzle session with no finish or achievement and one completed dress.
+For jigsaws use Learn/puzzles/jigsaw even for unfinished sessions.
+Set completion_quote to the shortest exact contiguous quote from the
+input that proves the completed work, including the verb and its object.
+Include any negation or qualifier. Use null if nothing was finished.
+A puzzle session on its own is not a milestone or Chronicle candidate.
 Use completed_work = "none" unless the user explicitly reports finishing
 a whole work during this activity. Never infer completion from a session
 ending, plans, nearly finishing, a chapter, a puzzle section or project step.
@@ -606,6 +613,7 @@ const RESPONSE_SCHEMA = {
           title: { type: "STRING" },
           description: { type: "STRING" },
           activity_type: { type: "STRING" },
+          completion_quote: { type: "STRING", nullable: true },
           completed_work: {
             type: "STRING",
             enum: ["none", "book", "jigsaw", "project"]
@@ -766,6 +774,7 @@ const RESPONSE_SCHEMA = {
           "title",
           "description",
           "activity_type",
+          "completion_quote",
           "completed_work",
           "media_status",
           "attributes",
@@ -787,6 +796,57 @@ const RESPONSE_SCHEMA = {
   },
   required: ["activities"]
 };
+
+// An invented achievement can create a generic Chronicle badge even
+// when completed_work is "none". Check the original text before scoring.
+function checkJigsaw(activity, input) {
+  const quote = activity.completion_quote?.trim();
+  delete activity.completion_quote;
+  const puzzle = activity.completed_work === "jigsaw" ||
+    activity.lwl_categories.some(c => c.category === "puzzles" &&
+      /jigsaw/.test(c.subcategory)) ||
+    (activity.completed_work !== "project" && activity.completed_work !== "book" &&
+      /\bjigsaw\b/i.test(activity.title + " " + activity.activity_type));
+  if (!puzzle || activity.classification === "excluded") return;
+
+  const finish = /\b(finished|completed|solved|done|complete)\b|\b(last|final) piece\b/i;
+  const claims = [activity.title, activity.description, activity.chronicle_title,
+    activity.chronicle_narrative, ...(activity.reported_achievements || []),
+    ...activity.highlights.map(h => h.reason)].join(" ");
+  if (activity.completed_work !== "jigsaw" && !finish.test(claims) &&
+      !activity.development.some(d => d.tier === "completion")) return;
+
+  // A neighbouring clause (e.g. "and finished knitting") cannot
+  // substantiate a finish. Check qualifiers in the source as well.
+  if (quote && input.includes(quote)) {
+    const direct = /\b(?:finished|completed|solved)\s+(?:[\w,’'-]+\s+){0,6}(?:jigsaw|puzzle)\b/i;
+    const result = /\b(?:puzzle|jigsaw)\b.{0,40}\b(?:is|was|now)\s+(?:finally\s+)?(?:done|complete|finished|completed)\b/i;
+    const finalPiece = /\b(?:placed|fitted|put|added|inserted)\b.{0,20}\b(?:last|final) piece\b/i;
+    const clauses = input.split(/[.!?;\n]|\b(?:and|but|then)\b/i);
+    const proof = clauses.some(clause =>
+      clause.includes(quote) && (direct.test(quote) || result.test(quote) || finalPiece.test(quote)) &&
+      /\b(jigsaw|puzzle)\b/i.test(quote) &&
+      !/\b(not|never|almost|nearly|haven['’]t|didn['’]t|wasn['’]t|couldn['’]t|section|border|edges?|half|part|third|corner|session|working|knitting|sewing|reading|chapter)\b/i.test(clause)
+    );
+    const pronoun = /\b(?:jigsaw|puzzle)\b[^.!?;]{0,45}\band (?:finally )?(?:finished|completed|solved) it\b/i;
+    if (proof || (pronoun.test(quote) && !/\b(?:not|never|almost|nearly)\b/i.test(quote))) return;
+  }
+
+  // Keep the session and its measurements, without rewarding a false finish.
+  Object.assign(activity, {
+    title: "Jigsaw session",
+    description: "Worked on a jigsaw puzzle.",
+    classification: "routine",
+    completed_work: "none",
+    reported_achievements: [],
+    development: [],
+    development_evidence: null,
+    highlights: [],
+    chronicle_candidate: false,
+    chronicle_title: null,
+    chronicle_narrative: null
+  });
+}
 
 function validateCategories(interpretation) {
   for (const activity of interpretation.activities) {
@@ -976,6 +1036,7 @@ export async function interpretActivity(input, env) {
   }
 
   validateCategories(interpretation);
+  for (const activity of interpretation.activities) checkJigsaw(activity, input);
 
   return interpretation;
 }
