@@ -136,3 +136,26 @@ test("live submission gets a grace period and cannot overwrite a recovered recei
   assert.ok(JSON.parse(row.interpreted_data).receipt);
   assert.equal(get("SELECT xp FROM attributes").xp,10);
 });
+
+test("untried entries precede retries, then fewest attempts and oldest id win", async t => {
+  const {db,add,retry,get,due}=fixture(t);
+  add("interpreted");
+  db.exec("CREATE TRIGGER fail BEFORE INSERT ON lwl_events BEGIN SELECT RAISE(ABORT,'forced'); END");
+  await retry();
+  due();
+  await retry();
+  add("interpreted");
+  add("interpreted");
+  await retry();
+  await retry();
+  db.exec("DROP TRIGGER fail");
+  due();
+  add("interpreted");
+  const status=id=>get("SELECT status FROM activity_log WHERE id="+id).status;
+  for (const id of [4,2,3,1]) {
+    assert.equal(status(id),"interpreted");
+    await retry();
+    assert.equal(status(id),"rewarded");
+  }
+  assert.equal(get("SELECT count(*) n FROM reward_log").n,4);
+});

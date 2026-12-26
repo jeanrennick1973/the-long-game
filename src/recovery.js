@@ -51,7 +51,8 @@ export async function recoverSavedEntry(env) {
       AND a.created_at <= datetime('now', ?)
       AND (r.activity_id IS NULL OR
            (r.attempts < ? AND r.retry_after <= unixepoch()))
-    ORDER BY a.id LIMIT 1
+    ORDER BY COALESCE(r.attempts, 0), a.id
+    LIMIT 1
   `).bind("-" + GRACE_SECONDS + " seconds", MAX_ATTEMPTS).first();
   if (!entry) return;
 
