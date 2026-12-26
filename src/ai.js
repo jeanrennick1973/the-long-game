@@ -1014,7 +1014,7 @@ function validateCategories(interpretation) {
   }
 }
 
-export async function interpretActivity(input, env) {
+export async function interpretActivity(input, env, signal) {
   if (!env.GEMINI_API_KEY) {
     throw new Error("Gemini API key not configured.");
   }
@@ -1024,6 +1024,7 @@ export async function interpretActivity(input, env) {
     MODEL + ":generateContent",
     {
       method: "POST",
+      signal,
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": env.GEMINI_API_KEY

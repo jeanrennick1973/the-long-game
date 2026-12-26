@@ -70,14 +70,22 @@ export async function submitActivity(request, env) {
       input.trim(), env
     );
 
-    await env.DB.prepare(`
+    const update = await env.DB.prepare(`
       UPDATE activity_log
       SET interpreted_data = ?, status = 'interpreted'
-      WHERE id = ?
+      WHERE id = ? AND status = 'pending'
     `).bind(
       JSON.stringify(interpretation),
       activityId
     ).run();
+
+    // A slow initial request must never overwrite a recovered entry.
+    if (update.meta.changes === 0) {
+      return new Response(null, {
+        status: 303,
+        headers: { Location: "/", "Cache-Control": "no-store" }
+      });
+    }
 
   } catch (error) {
     console.error("AI interpretation failed:", error.message);

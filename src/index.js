@@ -1,3 +1,4 @@
+import { recoverSavedEntry } from "./recovery.js";
 import { handleAuth, validSession } from "./auth.js";
 
 import {
@@ -239,7 +240,7 @@ function page(content, status = 200) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
       const authResponse = await handleAuth(request, env);
 
@@ -281,6 +282,13 @@ export default {
         url.pathname === "/" &&
         request.method === "GET"
       ) {
+        // Only signed-in Home views trigger background recovery.
+        if (ctx?.waitUntil) {
+          ctx.waitUntil(recoverSavedEntry(env).catch(() => {
+            console.warn("Unable to check saved activities for recovery.");
+          }));
+        }
+
         const submitted =
           url.searchParams.get("submitted");
 
