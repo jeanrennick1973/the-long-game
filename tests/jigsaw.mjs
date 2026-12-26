@@ -53,3 +53,30 @@ for (const text of ["Finished my 1,000-piece jigsaw puzzle", "Placed the final p
     assert.equal(annualMilestones(puzzle, new Map()).length, 1);
   });
 }
+
+const journal = "Finally finished my 1,000-piece jigsaw puzzle today. Also spent 20 minutes practising French and played some familiar piano pieces.";
+for (const quote of [null, "finished my 1000-piece puzzle", "finished my 1,000-piece jigsaw puzzle"]) {
+  test("direct finish counts once despite quote: " + quote, async t => {
+    const [puzzle] = await interpret(t, journal, quote, "none");
+    const counts = new Map();
+    assert.equal(puzzle.completed_work, "jigsaw");
+    assert.equal(annualMilestones(puzzle, counts)[0].label, "First jigsaw of the year");
+    assert.equal(annualMilestones(puzzle, counts).length, 0);
+  });
+}
+
+test("a routine interpretation can earn a Chronicle milestone without extra development", async t => {
+  const activity = {
+    title: "Jigsaw session", description: "Worked on a jigsaw puzzle.",
+    classification: "routine", attributes: ["Knowledge"], dimensions: ["Learn"],
+    lwl_categories: [{dimension:"Learn", category:"puzzles", subcategory:null}],
+    reported_achievements: [], highlights: [], development: [],
+    completed_work: "none", completion_quote: null, chronicle_candidate: false
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    candidates:[{content:{parts:[{text:JSON.stringify({activities:[activity]})}]}}]
+  }));
+  const result = await interpretActivity(journal, { GEMINI_API_KEY:"mock" });
+  assert.equal(annualMilestones(result.activities[0], new Map()).length, 1);
+  assert.equal(allocateRewards(result)[0].development_awarded, 0);
+});

@@ -799,15 +799,51 @@ const RESPONSE_SCHEMA = {
 
 // An invented achievement can create a generic Chronicle badge even
 // when completed_work is "none". Check the original text before scoring.
-function checkJigsaw(activity, input) {
-  const quote = activity.completion_quote?.trim();
-  delete activity.completion_quote;
-  const puzzle = activity.completed_work === "jigsaw" ||
+function isJigsaw(activity) {
+  if (activity.classification === "excluded") return false;
+  return activity.completed_work === "jigsaw" ||
     activity.lwl_categories.some(c => c.category === "puzzles" &&
       /jigsaw/.test(c.subcategory)) ||
     (activity.completed_work !== "project" && activity.completed_work !== "book" &&
       /\bjigsaw\b/i.test(activity.title + " " + activity.activity_type));
-  if (!puzzle || activity.classification === "excluded") return;
+}
+
+// The journal is authoritative for a direct, unambiguous finish. The
+// model may omit the quote, change punctuation or normalize 1,000 to 1000.
+function directJigsawFinish(input) {
+  const clauses = input.normalize("NFKC").replace(/[‐‑‒–—]/g, "-")
+    .split(/[.!;\n]|\b(?:and|but|then)\b/i);
+  return clauses.some(clause => {
+    if (clause.includes("?")) return false;
+    return /^\s*(?:test\s*[-:]\s*)?(?:today[, ]+)?(?:i\s+|we\s+)?(?:finally\s+)?(?:finished|completed|solved)\s+(?:my|our|the|a|another|this|that)?\s*(?:[\d,]+[- ]pieces?\s+)?jigsaw(?:\s+puzzle)?(?:\s+(?:today|tonight|this morning|this afternoon|this evening))?\s*$/i.test(clause);
+  });
+}
+
+function checkJigsaw(activity, input, onlyPuzzle) {
+  const quote = activity.completion_quote?.trim();
+  delete activity.completion_quote;
+  if (!isJigsaw(activity)) return;
+
+  if (onlyPuzzle && directJigsawFinish(input)) {
+    activity.completed_work = "jigsaw";
+    const category = activity.lwl_categories.find(c => c.dimension === "Learn");
+    if (category) {
+      category.category = "puzzles";
+      category.subcategory = "jigsaw";
+    } else {
+      activity.dimensions.push("Learn");
+      activity.lwl_categories.push({
+        dimension: "Learn", category: "puzzles", subcategory: "jigsaw"
+      });
+    }
+    if (!/finished|completed|solved/i.test(activity.title)) {
+      activity.title = "Completed Jigsaw Puzzle";
+    }
+    if (!/finished|completed|solved|final piece/i.test(activity.description)) {
+      activity.description = "The jigsaw was completed.";
+    }
+    return;
+  }
 
   const finish = /\b(finished|completed|solved|done|complete)\b|\b(last|final) piece\b/i;
   const claims = [activity.title, activity.description, activity.chronicle_title,
@@ -1036,7 +1072,10 @@ export async function interpretActivity(input, env) {
   }
 
   validateCategories(interpretation);
-  for (const activity of interpretation.activities) checkJigsaw(activity, input);
+  const onlyPuzzle = interpretation.activities.filter(isJigsaw).length === 1;
+  for (const activity of interpretation.activities) {
+    checkJigsaw(activity, input, onlyPuzzle);
+  }
 
   return interpretation;
 }
