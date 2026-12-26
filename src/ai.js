@@ -534,6 +534,25 @@ under multiple dimensions.
 Excluded activities must never receive Chronicle
 content.
 
+SESSION AND COMPLETION FACTS
+Use completed_work = "none" unless the user explicitly reports finishing
+a whole work during this activity. Never infer completion from a session
+ending, plans, nearly finishing, a chapter, a puzzle section or project step.
+- book: finished an entire book or novel. Use Learn/reading or Culture/fiction.
+- jigsaw: finished a whole jigsaw puzzle. Use Learn/puzzles/jigsaw.
+- project: finished a distinct creative work, e.g. a sweater, painting,
+  composition or short story. Use Create. Practising or playing an existing
+  piece, finishing a lesson or making routine progress is not a project finish.
+Count each completed work once, even if multiple dimensions apply. Use
+separate activities for different completed works. Do not count past
+accomplishments mentioned for context, excluded activities or instructions.
+Use Learn/language for deliberate language study and Create/music for
+active instrument playing, singing or practice. Use a consistent instrument
+subcategory (piano, flute, guitar, bass, saxophone, vocals etc.) regardless
+of style or piece. Album listening is not playing. One uninterrupted session
+is one activity even if it includes several exercises or pieces.
+Do not infer annual totals or award milestone bonuses.
+
 ATTRIBUTE DEVELOPMENT
 Return development as an array for every activity. Use [] by default.
 Evaluate each assigned character attribute independently. Return only
@@ -587,6 +606,10 @@ const RESPONSE_SCHEMA = {
           title: { type: "STRING" },
           description: { type: "STRING" },
           activity_type: { type: "STRING" },
+          completed_work: {
+            type: "STRING",
+            enum: ["none", "book", "jigsaw", "project"]
+          },
 
           media_status: {
             type: "STRING",
@@ -743,6 +766,7 @@ const RESPONSE_SCHEMA = {
           "title",
           "description",
           "activity_type",
+          "completed_work",
           "media_status",
           "attributes",
           "dimensions",
@@ -783,6 +807,7 @@ function validateCategories(interpretation) {
       activity.classification === "excluded"
     ) {
       activity.classification = "excluded";
+      activity.completed_work = "none";
       activity.attributes = [];
       activity.dimensions = [];
       activity.lwl_categories = [];

@@ -1,3 +1,4 @@
+import { annualMilestones } from "./annual-milestones.js";
 import { runningMilestones } from "./running-milestones.js";
 
 function escapeHtml(value) {
@@ -100,6 +101,7 @@ export async function getChronicle(env) {
 
   let year;
   let stats;
+  let counts;
 
   // Count oldest first, then restore newest-first display order.
   for (const row of results.reverse()) {
@@ -107,6 +109,7 @@ export async function getChronicle(env) {
     if (entryYear !== year) {
       year = entryYear;
       stats = { longest: 0, total: 0 };
+      counts = new Map();
     }
     let interpretation;
 
@@ -129,6 +132,8 @@ export async function getChronicle(env) {
       }
 
       const milestones = runningMilestones(activity, stats);
+      const recognition = annualMilestones(activity, counts);
+      milestones.push(...recognition);
       const distinctions = getDistinctions(activity);
       if (milestones.length) {
         // Replace the generic milestone marker with specific labels.
@@ -159,12 +164,14 @@ export async function getChronicle(env) {
 
       const title =
         activity.chronicle_title?.trim() ||
+        (recognition.length && activity.title) ||
         milestones[0]?.title ||
         activity.title ||
         "A Moment Remembered";
 
       const narrative =
         activity.chronicle_narrative?.trim() ||
+        (recognition.length && activity.description) ||
         milestones.map(rule => rule.narrative).join(" ") ||
         activity.description ||
         activity.highlights?.[0]?.reason ||
