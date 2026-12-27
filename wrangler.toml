@@ -9,3 +9,6 @@ database_id = "b049b47a-2093-4240-b0ae-709081f14c77"
 
 [observability]
 enabled = true
+
+[assets]
+directory = "./static-icons"
