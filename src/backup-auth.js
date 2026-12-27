@@ -1,3 +1,4 @@
+import { manualBackup } from "./backup.js";
 import { BASE_URL } from "./auth.js";
 
 const callback = BASE_URL + "/backup/callback";
@@ -86,6 +87,15 @@ export async function driveAccessToken(env) {
 // Called only after the Worker's origin and signed-in session checks.
 export async function backupAuth(request, env, page) {
   const { pathname, searchParams } = new URL(request.url);
+  if (pathname === "/backup/manual" && request.method === "POST") {
+    const result = await manualBackup(env, driveAccessToken);
+    if (result.error) return redirect("/backup?result=" + result.error);
+    return page(`<section class="panel"><h2>Backup verified</h2>
+      <p>The Long Game — Backups → Manual</p>
+      <p style="overflow-wrap:anywhere">${result.name}</p>
+      <p>${result.size.toLocaleString("en-CA")} bytes · SHA-256 matched</p>
+      <a class="button" href="/backup">Backup settings</a></section>`);
+  }
   if (request.method !== "GET") return new Response(null, { status: 405 });
   if (!env.BACKUP_CLIENT_ID || !env.BACKUP_CLIENT_SECRET) {
     return page("<p>Backup credentials are missing in Cloudflare.</p>", 503);
@@ -138,6 +148,10 @@ export async function backupAuth(request, env, page) {
   const saved = table && await env.DB.prepare("SELECT 1 FROM backup_auth WHERE id=1").first();
   const result = searchParams.get("result");
   const message = new Map([
+    ["snapshot", "Could not build the SQL export from D1."],
+    ["folder", "Could not open a private backup folder. Check for duplicate or shared folders."],
+    ["upload", "Google Drive upload failed."],
+    ["verify", "Upload could not be verified. Keep the original database intact."],
     ["cancelled", "Authorization cancelled or expired. Please try again."],
     ["offline", "Offline access was not granted. Please reconnect."],
     ["drive", "Check that the Google Drive API is enabled in your Personal mode project."],
@@ -152,10 +166,12 @@ export async function backupAuth(request, env, page) {
     ["failed", "Please start a fresh connection below."]
   ]).get(result);
   const status = saved
-    ? "Google Drive connected. Offline access verified at setup. No backup has run yet."
+    ? "Google Drive connected. Backups are manual only."
     : "Allow The Long Game to manage the backup files it creates in your Drive.";
   return page(`<section class="panel"><h2>Google Drive backups</h2>
     <p>${message || status}</p>
-    <a class="button" href="/backup/start">${saved ? "Reconnect" : "Connect"} Google Drive</a>
+    ${saved ? `<p>Save a readable SQL copy of your game and journal in your private Drive. Drive credentials are excluded.</p>
+      <form method="POST" action="/backup/manual"><button type="submit">Back up now</button></form>` : ""}
+    <a class="button secondary" href="/backup/start">${saved ? "Reconnect" : "Connect"} Google Drive</a>
     <a class="button secondary" href="/">Home</a></section>`);
 }
