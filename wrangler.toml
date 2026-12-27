@@ -12,3 +12,6 @@ enabled = true
 
 [assets]
 directory = "./static-icons"
+
+[triggers]
+crons = ["5 5,7 * * *"]

@@ -1,4 +1,4 @@
-import { manualBackup } from "./backup.js";
+import { manualBackup, scheduleStatus } from "./backup.js";
 import { BASE_URL } from "./auth.js";
 
 const callback = BASE_URL + "/backup/callback";
@@ -166,10 +166,11 @@ export async function backupAuth(request, env, page) {
     ["failed", "Please start a fresh connection below."]
   ]).get(result);
   const status = saved
-    ? "Google Drive connected. Backups are manual only."
+    ? "Google Drive connected. Weekly, monthly and annual backups are scheduled."
     : "Allow The Long Game to manage the backup files it creates in your Drive.";
   return page(`<section class="panel"><h2>Google Drive backups</h2>
     <p>${message || status}</p>
+    ${saved ? await scheduleStatus(env.DB) : ""}
     ${saved ? `<p>Save a readable SQL copy of your game and journal in your private Drive. Drive credentials are excluded.</p>
       <form method="POST" action="/backup/manual"><button type="submit">Back up now</button></form>` : ""}
     <a class="button secondary" href="/backup/start">${saved ? "Reconnect" : "Connect"} Google Drive</a>

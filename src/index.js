@@ -1,4 +1,5 @@
-import { backupAuth } from "./backup-auth.js";
+import { runSchedule } from "./backup.js";
+import { backupAuth, driveAccessToken } from "./backup-auth.js";
 import { recoverSavedEntry } from "./recovery.js";
 import { handleAuth, validSession } from "./auth.js";
 
@@ -243,6 +244,10 @@ function page(content, status = 200) {
 }
 
 export default {
+  async scheduled(event, env) {
+    await runSchedule(env, driveAccessToken, new Date(event.scheduledTime));
+  },
+
   async fetch(request, env, ctx) {
     try {
       const authResponse = await handleAuth(request, env);

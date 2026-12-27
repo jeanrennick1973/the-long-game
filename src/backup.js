@@ -4,7 +4,7 @@ const identifier = name => '"' + name.replaceAll('"', '""') + '"';
 const schema = `SELECT type,name,tbl_name,sql FROM sqlite_master
   WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'
   AND name NOT GLOB '_cf_*' AND tbl_name NOT GLOB '_cf_*'
-  AND tbl_name <> 'backup_auth' ORDER BY rowid`;
+  AND tbl_name NOT IN ('backup_auth','backup_runs') ORDER BY rowid`;
 
 // Use SQLite literals so integer IDs never pass through JavaScript numbers.
 // Restore into an empty database, installing triggers only after loading the rows.
@@ -62,7 +62,11 @@ async function folder(token, name, parent) {
   return result.id;
 }
 
-export async function manualBackup(env, getToken) {
+export function manualBackup(env, getToken) {
+  return upload(env, getToken, "Manual");
+}
+
+async function upload(env, getToken, kind, period) {
   let stage = "refresh";
   try {
     const token = await getToken(env);
@@ -72,8 +76,8 @@ export async function manualBackup(env, getToken) {
     const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("");
     stage = "folder";
     const root = await folder(token, "The Long Game — Backups", "root");
-    const parent = await folder(token, "Manual", root);
-    const name = "The-Long-Game-" + new Date().toISOString().replaceAll(":","-") + ".sql";
+    const parent = await folder(token, kind, root);
+    const name = period ? scheduledName(kind, period) : "The-Long-Game-" + new Date().toISOString().replaceAll(":","-") + ".sql";
     stage = "upload";
     const start = await drive("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,size,sha256Checksum", token, {
       method:"POST", headers:{"Content-Type":"application/json", "X-Upload-Content-Type":"application/octet-stream"},
@@ -88,8 +92,97 @@ export async function manualBackup(env, getToken) {
     const file = await uploaded.json();
     if (!file.id || Number(file.size) !== bytes.length || file.sha256Checksum !== hash)
       throw Error("unverified");
-    return {name, size:bytes.length};
+    return {name, size:bytes.length, hash, parent, id:file.id};
   } catch {
     return {error:stage};
   }
+}
+
+const scheduledName = (kind, period) => `The-Long-Game-${kind}-${period}.sql`;
+const limits = { Weekly:8, Monthly:12 };
+
+// The two UTC triggers both fall after midnight in Toronto, including DST changes.
+// Label each snapshot by the period that just ended.
+export function due(now) {
+  const local = new Intl.DateTimeFormat("en-CA", {
+    timeZone:"America/Toronto", year:"numeric", month:"2-digit", day:"2-digit"
+  }).formatToParts(now);
+  const part = key => Number(local.find(p => p.type === key).value);
+  const yesterday = new Date(Date.UTC(part("year"), part("month")-1, part("day")-1));
+  const date = yesterday.toISOString().slice(0,10);
+  const jobs = [];
+  if (yesterday.getUTCDay() === 0) jobs.push(["Weekly", date]);
+  if (part("day") === 1) jobs.push(["Monthly", date.slice(0,7)]);
+  if (date.endsWith("-12-31")) jobs.push(["Annual", date.slice(0,4)]);
+  return jobs;
+}
+
+async function setup(db) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS backup_runs (
+    kind TEXT, period TEXT, status TEXT, started INTEGER,
+    file_id TEXT, parent TEXT, digest TEXT, PRIMARY KEY(kind,period)
+  )`).run();
+}
+
+export async function scheduleStatus(db) {
+  if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='backup_runs'").first())
+    return "";
+  const rows = (await db.prepare("SELECT kind,period,status FROM backup_runs WHERE status<>'archived' ORDER BY started DESC LIMIT 6").all()).results;
+  return rows.filter(r => ["Weekly","Monthly","Annual"].includes(r.kind) &&
+    /^\d{4}(-\d\d){0,2}$/.test(r.period)).map(r =>
+    `<p>${r.kind} · ${r.period} · ${r.status === "verified" ? "Verified" :
+      r.status === "running" ? "In progress" : "Failed"}</p>`).join("");
+}
+
+// Only previously verified scheduled files qualify. Leave moved, renamed,
+// modified or shared files untouched. Never permanently delete a file.
+async function prune(db, token, kind, parent) {
+  if (!Object.hasOwn(limits,kind)) return;
+  const {results} = await db.prepare(`SELECT * FROM backup_runs
+    WHERE kind=? AND status='verified' AND parent=?
+    ORDER BY period DESC LIMIT 3 OFFSET ?`).bind(kind,parent,limits[kind]).all();
+  for (const row of results) {
+    const url = files + "/" + encodeURIComponent(row.file_id);
+    const file = await (await drive(url+"?fields=name,shared,parents,trashed,sha256Checksum",token)).json();
+    if (!file.trashed && file.shared === false && file.parents?.includes(parent) &&
+        file.name === scheduledName(kind,row.period) && file.sha256Checksum === row.digest) {
+      await drive(url,token,{method:"PATCH",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({trashed:true})});
+    }
+    await db.prepare("UPDATE backup_runs SET status='archived' WHERE kind=? AND period=?")
+      .bind(kind,row.period).run();
+  }
+}
+
+export async function runSchedule(env, getToken, now) {
+  const jobs = due(now);
+  if (!jobs.length) return;
+  const db = env.DB;
+  await setup(db);
+  const failures = [];
+  for (const [kind,period] of jobs) {
+    const claim = await db.prepare(`INSERT INTO backup_runs(kind,period,status,started)
+      VALUES(?,?,'running',?) ON CONFLICT(kind,period) DO UPDATE SET
+      status='running',started=excluded.started WHERE status='failed'
+      OR (status='running' AND started < excluded.started-1800000)`)
+      .bind(kind,period,Date.now()).run();
+    if (!claim.meta.changes) continue;
+    const result = await upload(env,getToken,kind,period);
+    if (result.error) {
+      failures.push(kind+" "+result.error);
+      await db.prepare("UPDATE backup_runs SET status='failed' WHERE kind=? AND period=?")
+        .bind(kind,period).run();
+      continue;
+    }
+    await db.prepare(`UPDATE backup_runs SET status='verified',file_id=?,parent=?,digest=?
+      WHERE kind=? AND period=?`).bind(result.id,result.parent,result.hash,kind,period).run();
+    if (Object.hasOwn(limits,kind)) {
+      try {
+        await prune(db,await getToken(env),kind,result.parent);
+      } catch {
+        failures.push(kind+" retention");
+      }
+    }
+  }
+  if (failures.length) throw Error("Scheduled backup failed: "+failures.join(", "));
 }
