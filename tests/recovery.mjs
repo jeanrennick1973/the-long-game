@@ -159,3 +159,33 @@ test("untried entries precede retries, then fewest attempts and oldest id win", 
   }
   assert.equal(get("SELECT count(*) n FROM reward_log").n,4);
 });
+
+test("legacy development activity splits XP across three attributes once", async t => {
+  const {db,add,retry,get}=fixture(t);
+  add("interpreted");
+  db.exec(`INSERT INTO attributes VALUES
+    (2,1,'Spirit','Bronze',1,0,0,0),
+    (3,1,'Connection','Iron',8,0,0,0)`);
+  const legacy = {activities:[{
+    ...result.activities[0], attributes:["Creativity","Spirit","Connection"],
+    classification:"development", development:undefined,
+    dimensions:["Create","Reflect","Connect","Challenge"],
+    lwl_categories:[
+      {dimension:"Create",category:"music",subcategory:"piano"},
+      {dimension:"Reflect",category:"worship",subcategory:null},
+      {dimension:"Connect",category:"community",subcategory:null},
+      {dimension:"Challenge",category:"personal",subcategory:null}
+    ],
+    highlights:[{dimension:"Create",significance:"significant"},
+      {dimension:"Challenge",significance:"noteworthy"}]
+  }]};
+  db.prepare("UPDATE activity_log SET interpreted_data=?").run(JSON.stringify(legacy));
+  const api=t.mock.method(globalThis,"fetch",async()=>response());
+  await retry();
+  await retry();
+  assert.equal(api.mock.callCount(),0);
+  assert.equal(get("SELECT status FROM activity_log").status,"rewarded");
+  assert.deepEqual(db.prepare("SELECT xp FROM attributes ORDER BY id").all().map(a=>a.xp),[50,50,50]);
+  assert.equal(get("SELECT count(*) n FROM reward_log").n,3);
+  assert.equal(get("SELECT sum(highlight_points) n FROM lwl_events").n,7);
+});

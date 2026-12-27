@@ -147,7 +147,7 @@ export function allocateRewards(interpretation) {
     ];
 
     if (
-      attributes.length > 2 ||
+      !Array.isArray(activity.attributes) ||
       !attributes.every(a => VALID_ATTRIBUTES.includes(a))
     ) {
       throw new Error("Invalid attribute allocation.");
@@ -168,18 +168,15 @@ export function allocateRewards(interpretation) {
       throw new Error("Unknown activity classification.");
     }
 
-    const shares = attributes.length === 1
-      ? [totalXP]
-      : [
-          Math.ceil(totalXP / 2),
-          Math.floor(totalXP / 2)
-        ];
+    // Preserve total XP and distribute leftover points in input order.
+    const share = Math.floor(totalXP / attributes.length);
+    const remainder = totalXP % attributes.length;
 
     attributes.forEach((attribute, index) => {
       rewards.push({
         attribute,
-        xp_awarded: shares[index],
-                development_awarded: developmentFor(
+        xp_awarded: share + (index < remainder ? 1 : 0),
+        development_awarded: developmentFor(
           activity,
           attribute
         ),
