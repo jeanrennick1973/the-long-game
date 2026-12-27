@@ -1,5 +1,5 @@
 import { DEVELOPMENT_REQUIRED } from "./rewards.js";
-import { ROMAN } from "./character.js";
+import { ROMAN, RANK_COLORS } from "./character.js";
 
 const recorded = '<p class="submission-notice" role="status">Entry recorded.</p>';
 
@@ -15,7 +15,65 @@ function gain({ xp, units }) {
   return parts.join(" · ");
 }
 
-export function renderReceipt(receipt) {
+const messages = {
+  level: [
+    "A little more than you could do before.",
+    "The quiet days count, too.",
+    "One more step along the way.",
+    "Turns out “just a little” is cumulative.",
+    "The progress bar has finally admitted it."
+  ],
+  attribute: [
+    "A new rank, built one ordinary day at a time.",
+    "What once took effort is becoming second nature.",
+    "A good moment to look back at how far you’ve come.",
+    "You’ve made a habit of surprising yourself.",
+    "So much for “just dabbling.”",
+    "You may now casually refer to this as experience."
+  ],
+  character: [
+    "Three different parts of your life brought you here. Take a moment for that.",
+    "Look how far you’ve come in more than one direction.",
+    "A whole collection of ordinary days made this one worth remembering.",
+    "Apparently, all those days you showed up actually counted.",
+    "You’ve managed to get older and level up at the same time. Very efficient."
+  ]
+};
+
+// Pick a repeatable line for this entry, including receipts saved before this feature.
+function message(kind, id, label) {
+  let seed = 0;
+  for (const char of [kind, label, id].join("|")) {
+    seed = Math.imul(seed ^ char.charCodeAt(0), 16777619);
+  }
+  const lines = messages[kind];
+  return lines[(seed >>> 0) % lines.length];
+}
+
+function tint(rank) {
+  return Object.hasOwn(RANK_COLORS, rank) ? RANK_COLORS[rank] : "#e0bf99";
+}
+
+function ceremony(rank, id) {
+  return `
+    <div class="award-event promotion" style="color:${tint(rank)}">
+      <svg viewBox="0 0 80 96" fill="none"
+         stroke="currentColor"
+         aria-hidden="true">
+      <path d="M40 5 L72 17 V47 Q72 73 40 90 Q8 73 8 47 V17 Z"
+        stroke-width="2"/>
+      <path d="M40 16 L61 25 V47 Q61 65 40 78 Q19 65 19 47 V25 Z"
+        stroke-width="1"/>
+      <path d="M40 29 V64 M27 43 H53"
+        stroke-width="2"/>
+    </svg>
+      <small>✦ Character rank up ✦</small>
+      <div class="promotion-title">${text(rank)}</div>
+      <div class="award-line">${message("character", id, rank)}</div>
+    </div>`;
+}
+
+export function renderReceipt(receipt, id = 0) {
   if (!receipt) return recorded;
   const { ordinary, bonuses, advancements, promotion } = receipt;
   const rows = ordinary.filter(gain).map(r => `
@@ -30,11 +88,19 @@ export function renderReceipt(receipt) {
       <strong>${gain(b)}</strong>
     </div>`).join("");
 
-  const levels = advancements.map(({ attribute, from, to }) => `
-    <div class="award-event">
-      <small>✦ ${from.rank === to.rank ? "Level up" : "Attribute rank up"}</small>
-      <div>${text(attribute)} · ${text(to.rank)} ${ROMAN[to.level]}</div>
-    </div>`).join("");
+  // Give the biggest achievement the last word.
+  const focus = advancements.findIndex(a => a.from.rank !== a.to.rank);
+  const levels = advancements.map(({ attribute, from, to }, index) => {
+    const rankUp = from.rank !== to.rank;
+    const label = attribute + " · " + to.rank + " " + ROMAN[to.level];
+    const showLine = !promotion && index === Math.max(0, focus);
+    return `
+      <div class="award-event advancement" style="color:${tint(to.rank)}">
+        <small>✦ ${rankUp ? "Attribute rank up" : "Level up"}</small>
+        <div class="${rankUp ? "rank-title" : "level-title"}">${text(label)}</div>
+        ${showLine ? `<div class="award-line">${message(rankUp ? "attribute" : "level", id, label)}</div>` : ""}
+      </div>`;
+  }).join("");
 
   if (!rows && !milestones && !levels && !promotion) return recorded;
   return `
@@ -43,10 +109,7 @@ export function renderReceipt(receipt) {
       ${rows}
       ${milestones}
       ${levels}
-      ${promotion ? `<div class="award-event">
-        <small>✦ Character rank up</small>
-        <div>${text(promotion)} Rank</div>
-      </div>` : ""}
+      ${promotion ? ceremony(promotion, id) : ""}
     </section>`;
 }
 
@@ -58,7 +121,7 @@ export async function rewardNotice(env, id) {
       FROM activity_log
       WHERE id = ? AND character_id = 1 AND status = 'rewarded'
     `).bind(Number(id)).first();
-    return row?.receipt ? renderReceipt(JSON.parse(row.receipt)) : recorded;
+    return row?.receipt ? renderReceipt(JSON.parse(row.receipt), id) : recorded;
   } catch {
     // A display issue must never invite a second submission.
     console.error("Could not display saved reward receipt.");
@@ -105,5 +168,36 @@ export const NOTICE_CSS = `
     display: block;
     margin-bottom: 4px;
     letter-spacing: .04em;
+  }
+  .advancement .level-title { font-size: 1.15rem; }
+  .advancement .rank-title { font-size: 1.4rem; }
+  .award-line {
+    max-width: 32ch;
+    margin: .5rem auto 0;
+    color: #d3d6dd;
+    font-style: italic;
+  }
+  .promotion {
+    padding: 20px 0 8px;
+    background: radial-gradient(ellipse at 50% 32%, #ffffff0e, transparent 70%);
+  }
+  .promotion svg {
+    display: block;
+    width: 56px;
+    height: 67px;
+    margin: 0 auto 14px;
+    filter: drop-shadow(0 0 7px currentColor);
+  }
+  .promotion-title {
+    font-size: clamp(1.6rem, 8vw, 2.25rem);
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .promotion svg { animation: shield-rise 1s ease-out; }
+    @keyframes shield-rise {
+      from { opacity: .3; transform: translateY(6px) scale(.9); }
+      65% { filter: drop-shadow(0 0 14px currentColor); }
+    }
   }
 `;

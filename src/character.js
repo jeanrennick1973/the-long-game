@@ -1,6 +1,6 @@
 import { RANKS, XP_REQUIRED, DEVELOPMENT_REQUIRED } from "./rewards.js";
 
-const RANK_COLORS = {
+export const RANK_COLORS = {
   Iron: "#a7adb7",
   Bronze: "#cda77c",
   Silver: "#c5ced8",
