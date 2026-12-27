@@ -30,9 +30,10 @@ async function key(env) {
 
 class GrantError extends Error {}
 
+// Workers before 2026-12-22 reject redirect: "error". Manual plus response.ok rejects redirects without following them.
 async function exchange(env, params) {
   const response = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST", redirect: "error",
+    method: "POST", redirect: "manual",
     body: new URLSearchParams({
       client_id: env.BACKUP_CLIENT_ID.trim(),
       client_secret: env.BACKUP_CLIENT_SECRET.trim(),
@@ -117,7 +118,7 @@ export async function backupAuth(request, env, page) {
       });
       step = "drive";
       const check = await fetch("https://www.googleapis.com/drive/v3/about?fields=kind", {
-        headers: { Authorization: "Bearer " + refreshed.access_token }, redirect: "error"
+        headers: { Authorization: "Bearer " + refreshed.access_token }, redirect: "manual"
       });
       if (!check.ok) return redirect("/backup?result=drive");
       step = "encrypt";

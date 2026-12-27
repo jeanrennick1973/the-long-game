@@ -24,6 +24,10 @@ test("Drive setup requires login, state, offline access and a working Drive API"
   const scope = "https://www.googleapis.com/auth/drive.file";
   let mode = "ok";
   const mock = t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url.includes("/drive/") || options.body?.get("client_id") === "backup") {
+      assert.equal(options.redirect, "manual");
+      if (mode === "redirect") return Response.redirect("https://example.org");
+    }
     if (url.includes("/userinfo")) return Response.json({email:env.ALLOWED_EMAIL,email_verified:true});
     if (url.includes("/drive/")) return new Response("{}", { status: mode === "disabled" ? 403 : 200 });
     const body = options.body;
@@ -51,7 +55,7 @@ test("Drive setup requires login, state, offline access and a working Drive API"
   const cookies = session + "; " + cookie(start);
   assert.match(location(await get(callback,session)), /cancelled/);
   assert.equal(mock.mock.callCount(),2);
-  for (const [scenario, result] of [["client","client"],["permission","permission"],["refresh","refresh"],["missing","offline"],["disabled","drive"],["ok","connected"]]) {
+  for (const [scenario, result] of [["redirect","exchange"],["client","client"],["permission","permission"],["refresh","refresh"],["missing","offline"],["disabled","drive"],["ok","connected"]]) {
     mode = scenario;
     assert.equal(location(await get(callback,cookies)), "/backup?result=" + result);
   }
