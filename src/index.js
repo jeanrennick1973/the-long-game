@@ -1,3 +1,4 @@
+import { backupAuth } from "./backup-auth.js";
 import { recoverSavedEntry } from "./recovery.js";
 import { handleAuth, validSession } from "./auth.js";
 
@@ -273,6 +274,10 @@ export default {
         `);
       }
 
+      if (url.pathname === "/backup" || url.pathname.startsWith("/backup/")) {
+        return await backupAuth(request, env, page);
+      }
+
       if (
         url.pathname === "/activity" &&
         request.method === "POST"
@@ -411,3 +416,4 @@ export default {
     }
   }
 };
+
