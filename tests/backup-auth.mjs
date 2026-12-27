@@ -29,7 +29,10 @@ test("Drive setup requires login, state, offline access and a working Drive API"
     const body = options.body;
     if (body.get("client_id") === "login") return Response.json({access_token:"login-token"});
     assert.equal(body.get("client_id"), "backup");
+    if (mode === "client") return Response.json({error:"invalid_client"}, {status:401});
+    if (mode === "permission") return Response.json({access_token:"short",scope:"email"});
     if (body.has("refresh_token")) {
+      if (mode === "refresh") return Response.json({error:"invalid_grant"}, {status:400});
       assert.equal(body.get("refresh_token"), "offline-secret");
       return Response.json({access_token:"renewed"});
     }
@@ -48,7 +51,7 @@ test("Drive setup requires login, state, offline access and a working Drive API"
   const cookies = session + "; " + cookie(start);
   assert.match(location(await get(callback,session)), /cancelled/);
   assert.equal(mock.mock.callCount(),2);
-  for (const [scenario, result] of [["missing","offline"],["disabled","drive"],["ok","connected"]]) {
+  for (const [scenario, result] of [["client","client"],["permission","permission"],["refresh","refresh"],["missing","offline"],["disabled","drive"],["ok","connected"]]) {
     mode = scenario;
     assert.equal(location(await get(callback,cookies)), "/backup?result=" + result);
   }
