@@ -6,7 +6,8 @@ export function renderActivityForm() {
     <section class="activity-panel">
       <h2>Log Activity</h2>
 
-      <form method="POST" action="/activity">
+      <form id="entry-form" method="POST" action="/activity">
+        <input type="hidden" name="submission" value="${crypto.randomUUID()}">
         <textarea
           name="activity"
           placeholder="What did you do today?"
@@ -18,14 +19,46 @@ export function renderActivityForm() {
         <button type="submit">
           Submit Activity
         </button>
+        <p id="entry-status" role="status" aria-live="polite"></p>
       </form>
+      <script src="/entry.js" defer></script>
     </section>
   `;
+}
+
+function confirmed(request, id, status) {
+  const submitted = status === "rewarded" ? "1" : status === "interpreted" ? status : "pending";
+  const location = "/?submitted=" + submitted + "&entry=" + id;
+  const headers = { "Cache-Control": "no-store" };
+  if (request.headers.get("Accept") === "application/json") {
+    return Response.json({ location }, { headers });
+  }
+  return new Response(null, { status:303, headers:{ ...headers, Location:location } });
+}
+
+async function previous(request, db, key, input) {
+  const row = await db.prepare(`
+    SELECT a.id, a.status, a.original_input FROM submission_keys s
+    JOIN activity_log a ON a.id=s.activity_id
+    WHERE s.token=? AND a.character_id=1
+  `).bind(key).first();
+  if (!row) throw new Error("Submission lookup failed");
+  if (row.original_input !== input) {
+    return new Response("The earlier entry was saved. Review the Journal before submitting changed text.", {
+      status:409, headers:{"Cache-Control":"no-store"}
+    });
+  }
+  return confirmed(request,row.id,row.status);
 }
 
 export async function submitActivity(request, env) {
   const form = await request.formData();
   const input = form.get("activity");
+  const key = form.get("submission");
+  if (typeof key !== "string" ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(key)) {
+    return new Response("Copy your entry, reload Home and try again.", {status:400});
+  }
 
   if (
     typeof input !== "string" ||
@@ -52,17 +85,26 @@ export async function submitActivity(request, env) {
     part("month") + "-" +
     part("day");
 
-  const saved = await env.DB.prepare(`
-    INSERT INTO activity_log
-      (character_id, activity_date, original_input, status)
-    VALUES (?, ?, ?, ?)
-  `).bind(
-    1,
-    activityDate,
-    input.trim(),
-    "pending"
-  ).run();
+  const db = env.DB;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS submission_keys (
+    token TEXT PRIMARY KEY NOT NULL,
+    activity_id INTEGER NOT NULL UNIQUE REFERENCES activity_log(id) ON DELETE CASCADE
+  )`).run();
 
+  // D1 serializes this batch. Only a new key inserts a log row. Its generated
+  // integer primary key is the largest ID before the next writer can run.
+  const [saved] = await db.batch([
+    db.prepare(`INSERT INTO activity_log
+      (character_id,activity_date,original_input,status)
+      SELECT 1, ?, ?, 'pending'
+      WHERE NOT EXISTS (SELECT 1 FROM submission_keys WHERE token=?)`)
+      .bind(activityDate,input.trim(),key),
+    db.prepare(`INSERT INTO submission_keys(token,activity_id)
+      SELECT ?, (SELECT max(id) FROM activity_log)
+      WHERE NOT EXISTS (SELECT 1 FROM submission_keys WHERE token=?)`)
+      .bind(key,key)
+  ]);
+  if (!saved.meta.changes) return previous(request,db,key,input.trim());
   const activityId = saved.meta.last_row_id;
 
   try {
@@ -80,46 +122,19 @@ export async function submitActivity(request, env) {
     ).run();
 
     // A slow initial request must never overwrite a recovered entry.
-    if (update.meta.changes === 0) {
-      return new Response(null, {
-        status: 303,
-        headers: { Location: "/", "Cache-Control": "no-store" }
-      });
-    }
-
-  } catch (error) {
-    console.error("AI interpretation failed:", error.message);
-
-    return new Response(null, {
-      status: 303,
-      headers: {
-        Location: "/?submitted=pending",
-        "Cache-Control": "no-store"
-      }
-    });
+    if (update.meta.changes === 0) return previous(request,db,key,input.trim());
+  } catch {
+    console.error("AI interpretation failed for entry", activityId);
+    return confirmed(request,activityId,"pending");
   }
 
   try {
     await processRewards(activityId, env);
-  } catch (error) {
-    console.error("Reward processing failed:", error.message);
-
-    return new Response(null, {
-      status: 303,
-      headers: {
-        Location: "/?submitted=interpreted",
-        "Cache-Control": "no-store"
-      }
-    });
+  } catch {
+    console.error("Rewards pending for entry", activityId);
+    return confirmed(request,activityId,"interpreted");
   }
-
-  return new Response(null, {
-    status: 303,
-    headers: {
-      Location: "/?submitted=1&entry=" + activityId,
-      "Cache-Control": "no-store"
-    }
-  });
+  return confirmed(request,activityId,"rewarded");
 }
 
 export const ACTIVITY_CSS = `
@@ -153,6 +168,17 @@ export const ACTIVITY_CSS = `
 
   .activity-panel textarea::placeholder {
     color: #9299a4;
+  }
+
+  #entry-status:empty { display:none; }
+  #entry-status { margin: 14px 0 0; font-size:.94rem; }
+  #entry-form button:disabled { cursor:wait; opacity:.9; }
+  #entry-form button:disabled::before {
+    content:"✦"; display:inline-block; margin-right:.5em;
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    #entry-form button:disabled::before { animation:entry-pulse 1s ease-in-out infinite alternate; }
+    @keyframes entry-pulse { to { opacity:.3; transform:scale(.75); } }
   }
 
   .submission-notice {

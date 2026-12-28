@@ -18,7 +18,7 @@ test("combined promotions share one stable line that varies across entries", () 
   assert.match(html, /Vitality · Silver 0/);
   assert.match(html, /Character rank up/);
   assert.equal(html.match(/award-line/g).length, 1);
-  assert.equal(new Set(Array.from({ length: 100 }, (_, i) => renderReceipt(receipt, i))).size, 5);
+  assert.equal(new Set(Array.from({ length: 100 }, (_, i) => renderReceipt(receipt, i))).size, 10);
 });
 
 test("only character promotions get a shield and ordinary gains stay quiet", () => {
@@ -26,4 +26,17 @@ test("only character promotions get a shield and ordinary gains stay quiet", () 
   assert.doesNotMatch(renderReceipt(single), /<svg/);
   assert.match(renderReceipt(single), /award-line/);
   assert.doesNotMatch(renderReceipt({ ...single, advancements: [] }), /award-line/);
+});
+
+
+test("a pending receipt reflects the stored status on refresh", async()=>{
+  const {rewardNotice}=await import("../src/reward-notice.js");
+  const row={status:"pending"};
+  const env={DB:{prepare:()=>({bind:()=>({first:()=>row})})}};
+  assert.match(await rewardNotice(env,"3"),/Interpretation pending. No need to resubmit/);
+  row.status="interpreted";
+  assert.match(await rewardNotice(env,"3"),/Rewards pending/);
+  row.status="rewarded";
+  row.receipt=JSON.stringify(receipt);
+  assert.match(await rewardNotice(env,"3"),/Character rank up/);
 });

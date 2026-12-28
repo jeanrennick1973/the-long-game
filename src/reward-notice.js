@@ -21,7 +21,12 @@ const messages = {
     "The quiet days count, too.",
     "One more step along the way.",
     "Turns out “just a little” is cumulative.",
-    "The progress bar has finally admitted it."
+    "The progress bar has finally admitted it.",
+    "Well, that escalated gradually.",
+    "A small matter of doing it over and over again.",
+    "You’re getting rather good at this. Try to look surprised.",
+    "You’ve earned a moment to admire the view.",
+    "Somewhere along the way, this got easier."
   ],
   attribute: [
     "A new rank, built one ordinary day at a time.",
@@ -29,14 +34,23 @@ const messages = {
     "A good moment to look back at how far you’ve come.",
     "You’ve made a habit of surprising yourself.",
     "So much for “just dabbling.”",
-    "You may now casually refer to this as experience."
+    "You may now casually refer to this as experience.",
+    "Your application for promotion has been approved. Please supply your own cake.",
+    "The committee was unanimous. Admittedly, it’s a small committee.",
+    "An impressive amount of work for someone who was just going to give it a try.",
+    "This one took time. It shows."
   ],
   character: [
     "Three different parts of your life brought you here. Take a moment for that.",
     "Look how far you’ve come in more than one direction.",
     "A whole collection of ordinary days made this one worth remembering.",
     "Apparently, all those days you showed up actually counted.",
-    "You’ve managed to get older and level up at the same time. Very efficient."
+    "You’ve managed to get older and level up at the same time. Very efficient.",
+    "The ceremony will be brief. You’re the guest of honour and the entire planning committee.",
+    "Your new rank comes with all the privileges of your old rank, plus a shinier shield.",
+    "Three attributes. One promotion. Somehow still responsible for your own laundry.",
+    "You took the long way here. The view is worth it.",
+    "A good day to remember where you started."
   ]
 };
 
@@ -114,14 +128,20 @@ export function renderReceipt(receipt, id = 0) {
 }
 
 export async function rewardNotice(env, id) {
-  if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))) return recorded;
+  if (!/^[1-9][0-9]*$/.test(id) || !Number.isSafeInteger(Number(id))) return "";
   try {
     const row = await env.DB.prepare(`
-      SELECT json_extract(interpreted_data, '$.receipt') AS receipt
+      SELECT status, json_extract(interpreted_data, '$.receipt') AS receipt
       FROM activity_log
-      WHERE id = ? AND character_id = 1 AND status = 'rewarded'
+      WHERE id = ? AND character_id = 1
     `).bind(Number(id)).first();
-    return row?.receipt ? renderReceipt(JSON.parse(row.receipt), id) : recorded;
+    if (!row) return "";
+    if (row.status === "pending" || row.status === "interpreted") {
+      const step = row.status === "pending" ? "Interpretation" : "Rewards";
+      return `<p class="submission-notice" role="status">Saved in your Journal.
+        ${step} pending. No need to resubmit.</p>`;
+    }
+    return row.receipt ? renderReceipt(JSON.parse(row.receipt), id) : recorded;
   } catch {
     // A display issue must never invite a second submission.
     console.error("Could not display saved reward receipt.");

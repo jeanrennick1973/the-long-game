@@ -45,8 +45,9 @@ function fixture(t) {
     batch(statements) {
       db.exec("BEGIN");
       try {
-        for (const s of statements) s.run();
+        const results=statements.map(s=>s.run());
         db.exec("COMMIT");
+        return results;
       } catch (e) {
         db.exec("ROLLBACK");
         throw e;
@@ -122,7 +123,7 @@ test("live submission gets a grace period and cannot overwrite a recovered recei
     return response();
   });
   const live=submitActivity(new Request("https://example.test/activity",{
-    method:"POST",body:new URLSearchParams({activity:original})
+    method:"POST",body:new URLSearchParams({submission:crypto.randomUUID(),activity:original})
   }),env);
   await ready;
   await retry();
@@ -188,4 +189,53 @@ test("legacy development activity splits XP across three attributes once", async
   assert.deepEqual(db.prepare("SELECT xp FROM attributes ORDER BY id").all().map(a=>a.xp),[50,50,50]);
   assert.equal(get("SELECT count(*) n FROM reward_log").n,3);
   assert.equal(get("SELECT sum(highlight_points) n FROM lwl_events").n,7);
+});
+
+
+test("a retry before and after scoring shares one entry and one AI request",async t=>{
+  const {db,env,get}=fixture(t);
+  const key=crypto.randomUUID();
+  const send=(submission=key,activity=original)=>submitActivity(new Request("https://example.test/activity",{
+    method:"POST",headers:{Accept:"application/json"},body:new URLSearchParams({submission,activity})
+  }),env);
+  let release,started;
+  const ready=new Promise(resolve=>{started=resolve;});
+  const api=t.mock.method(globalThis,"fetch",async()=>{
+    if(!release){started();await new Promise(resolve=>{release=resolve;});}
+    return response();
+  });
+  const live=send();
+  await ready;
+  assert.equal((await (await send()).json()).location,"/?submitted=pending&entry=1");
+  assert.equal((await send(key,"Edited text")).status,409);
+  release();
+  assert.equal((await (await live).json()).location,"/?submitted=1&entry=1");
+  assert.equal((await (await send()).json()).location,"/?submitted=1&entry=1");
+  assert.equal(api.mock.callCount(),1);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
+  assert.equal(get("SELECT count(*) n FROM reward_log").n,1);
+  assert.equal(get("SELECT count(*) n FROM lwl_events").n,1);
+  assert.equal(get("SELECT xp FROM attributes").xp,10);
+  assert.equal((await send("invalid")).status,400);
+  await send(crypto.randomUUID());
+  assert.equal(get("SELECT xp FROM attributes").xp,20);
+  db.exec("DELETE FROM activity_log");
+  assert.equal(get("SELECT count(*) n FROM submission_keys").n,0);
+});
+
+test("failed key insert rolls back the entry and retry preserves pending status",async t=>{
+  const {db,env,get}=fixture(t);
+  const submission=crypto.randomUUID();
+  const send=()=>submitActivity(new Request("https://example.test/activity",{
+    method:"POST",body:new URLSearchParams({submission,activity:original})
+  }),env);
+  const api=t.mock.method(globalThis,"fetch",async()=>{throw Error("Offline");});
+  await send();
+  assert.match((await send()).headers.get("Location"),/submitted=pending/);
+  db.exec("CREATE TRIGGER stopkey BEFORE INSERT ON submission_keys BEGIN SELECT RAISE(ABORT,'forced'); END");
+  await assert.rejects(submitActivity(new Request("https://example.test/activity",{
+    method:"POST",body:new URLSearchParams({submission:crypto.randomUUID(),activity:original})
+  }),env),/forced/);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
+  assert.equal(api.mock.callCount(),1);
 });

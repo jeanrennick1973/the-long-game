@@ -41,7 +41,7 @@ function fixture(t) {
     },
     batch(statements) {
       db.exec("BEGIN");
-      try {for(const s of statements) s.run(); db.exec("COMMIT");}
+      try {const results=statements.map(s=>s.run()); db.exec("COMMIT"); return results;}
       catch(error){db.exec("ROLLBACK"); throw error;}
     }
   }};
@@ -60,7 +60,7 @@ test("Toronto midnight renews annual milestones and LWL while preserving progres
   }));
   async function submit(text) {
     const response = await submitActivity(new Request("https://example.org/activity",
-      {method:"POST",body:new URLSearchParams({activity:text})}),env);
+      {method:"POST",body:new URLSearchParams({submission:crypto.randomUUID(),activity:text})}),env);
     assert.match(response.headers.get("Location"),/submitted=1/);
   }
   const xp = async () => (await getCharacter(env)).attributes[0].xp;
@@ -102,6 +102,8 @@ function rehearsal(t) {
       UNIQUE(character_id,achievement_key,scope,scope_key));
     CREATE TABLE activity_retries(activity_id INTEGER REFERENCES activity_log(id) ON DELETE CASCADE,
       stage TEXT,attempts INTEGER,retry_after INTEGER,PRIMARY KEY(activity_id,stage));
+    CREATE TABLE submission_keys(token TEXT PRIMARY KEY NOT NULL,
+      activity_id INTEGER NOT NULL UNIQUE REFERENCES activity_log(id) ON DELETE CASCADE);
     CREATE TABLE backup_auth(id INTEGER PRIMARY KEY,ciphertext TEXT);
     CREATE TABLE backup_runs(kind TEXT,period TEXT,status TEXT);
     INSERT INTO backup_auth VALUES(1,'placeholder');
@@ -109,6 +111,7 @@ function rehearsal(t) {
     INSERT INTO activity_log(id,character_id,activity_date,original_input,status,interpreted_data)
       VALUES(1,1,'2026-12-19','Test','rewarded','{"activities":[]}'),
             (4,1,'2026-12-27','Test retry','pending',NULL);
+    INSERT INTO submission_keys VALUES('sample-key',1);
     INSERT INTO activity_retries VALUES(4,'pending',1,0);
     INSERT INTO reward_log VALUES(1,1,10,0,'Test','0.1');
     INSERT INTO reward_processing VALUES(1,'0.1');
@@ -147,6 +150,7 @@ test("restore both sides of launch, retain backup state and score a fresh entry"
   db.exec(request);
   assert.throws(()=>db.exec(request));
   db.exec("DROP TABLE launch_request_2027");
+  assert.equal(db.prepare("SELECT count(*) n FROM submission_keys").get().n,0);
   assert.equal(db.prepare("SELECT ciphertext FROM backup_auth").get().ciphertext,"placeholder");
   assert.equal(db.prepare("SELECT status FROM backup_runs").get().status,"verified");
   const current=await getCharacter(env);
@@ -170,7 +174,7 @@ test("restore both sides of launch, retain backup state and score a fresh entry"
     }]})}]}}]
   }));
   await submitActivity(new Request("https://example.org/activity",
-    {method:"POST",body:new URLSearchParams({activity:"Played familiar pieces."})}),env);
+    {method:"POST",body:new URLSearchParams({submission:crypto.randomUUID(),activity:"Played familiar pieces."})}),env);
   assert.equal(review(db).rewards,1);
   assert.equal(review(db).events,1);
   assert.equal((await getCharacter(env)).attributes[2].xp,10);

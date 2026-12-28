@@ -238,7 +238,7 @@ function page(content, status = 200) {
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "same-origin",
       "Content-Security-Policy":
-        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     }
   });
 }
@@ -301,30 +301,10 @@ export default {
           }));
         }
 
-        const submitted =
-          url.searchParams.get("submitted");
-
-        let notice = "";
-
-        if (submitted === "1") {
-          notice = await rewardNotice(env, url.searchParams.get("entry"));
-        }
-
-        if (submitted === "interpreted") {
-          notice = `
-            <p class="submission-notice">
-              Entry saved. Rewards pending.
-            </p>
-          `;
-        }
-
-        if (submitted === "pending") {
-          notice = `
-            <p class="submission-notice">
-              Entry saved. Interpretation pending.
-            </p>
-          `;
-        }
+        const submitted = url.searchParams.get("submitted");
+        const notice = ["1","pending","interpreted"].includes(submitted)
+          ? await rewardNotice(env, url.searchParams.get("entry"))
+          : "";
 
         return page(`
           ${navigation("/")}
@@ -421,4 +401,3 @@ export default {
     }
   }
 };
-
