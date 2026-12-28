@@ -1,3 +1,4 @@
+import { PROFILE_CSS, profilePage, reviewProfile } from "./profile.js";
 import { runSchedule } from "./backup.js";
 import { backupAuth, driveAccessToken } from "./backup-auth.js";
 import { recoverSavedEntry } from "./recovery.js";
@@ -200,6 +201,7 @@ function page(content, status = 200) {
     }
 
     ${CHARACTER_CSS}
+    ${PROFILE_CSS}
     ${ACTIVITY_CSS}
     ${NOTICE_CSS}
     ${LWL_CSS}
@@ -245,7 +247,12 @@ function page(content, status = 200) {
 
 export default {
   async scheduled(event, env) {
-    await runSchedule(env, driveAccessToken, new Date(event.scheduledTime));
+    const now = new Date(event.scheduledTime);
+    try {
+      await runSchedule(env, driveAccessToken, now);
+    } finally {
+      await reviewProfile(env, now).catch(() => console.warn("Profile review deferred."));
+    }
   },
 
   async fetch(request, env, ctx) {
@@ -277,6 +284,10 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/profile") {
+        return await profilePage(request, env, page, navigation("/character"));
       }
 
       if (url.pathname === "/backup" || url.pathname.startsWith("/backup/")) {
@@ -334,6 +345,7 @@ export default {
         return page(`
           ${navigation("/character")}
           ${renderCharacter(character)}
+          <a class="button secondary" href="/profile">Character Profile</a>
         `);
       }
 

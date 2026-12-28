@@ -3,7 +3,7 @@ import {
   isValidCategory
 } from "./catalogue.js";
 
-const MODEL = "gemini-3.5-flash-lite";
+export const MODEL = "gemini-3.5-flash-lite";
 
 const DIMENSIONS = Object.keys(LWL_CATEGORIES);
 
