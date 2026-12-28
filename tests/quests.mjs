@@ -14,7 +14,7 @@ const full=DIMENSIONS.flatMap(dimension=>LWL_CATEGORIES[dimension].map(category=
 })));
 test("needs follow annual pace with January grace and delayed highlights",()=>{
   assert.deepEqual(needs("2027-01-07",[]),[]);
-  assert.ok(needs("2027-01-08",[]).length);
+  assert.deepEqual(needs("2027-01-31",[]),[]);
   const quiet=full.map(e=>({...e,highlight_points:0}));
   assert.deepEqual(needs("2027-02-10",quiet),[]);
   assert.deepEqual(needs(late,full),[]);
@@ -31,8 +31,8 @@ test("needs follow annual pace with January grace and delayed highlights",()=>{
 
 test("one or two distinct days in a Monday week, even over New Year",()=>{
   assert.equal(weekFor("2027-01-03"),"2026-12-28");
-  assert.deepEqual(randomDays("2026-12-28",()=>0),["2026-12-28","2026-12-29"]);
-  assert.deepEqual(randomDays("2026-12-28",()=>0.99),["2027-01-03"]);
+  assert.deepEqual(randomDays("2027-12-27",()=>0),["2027-12-27","2027-12-28"]);
+  assert.deepEqual(randomDays("2027-12-27",()=>0.99),["2027-12-31"]);
   const pool=needs(late,[]);
   for (const [n,style,difficulty] of [[0,"specific","modest"],[0.6,"personalized","adventurous"],[0.95,"broad","bold"]]) {
     const q=choose(pool,()=>n);
@@ -78,17 +78,17 @@ function fixture(t) {
 test("two daily checks issue only once and respect active circumstances and expiry",async t=>{
   const {db,env,api,context}=fixture(t);
   const check=time=>offerIfDue(env,new Date(time),()=>0);
-  await check("2027-01-11T04:59Z");
+  await check("2027-03-01T04:59Z");
   assert.equal(api.mock.callCount(),0);
-  await check("2027-01-11T05:05Z");
-  await check("2027-01-11T07:05Z");
+  await check("2027-03-01T05:05Z");
+  await check("2027-03-01T07:05Z");
   assert.equal(api.mock.callCount(),1);
   assert.deepEqual(context().profile.circumstances,[{text:"Current context",until:""}]);
   const q=db.prepare("SELECT * FROM quest_offers").get();
-  assert.equal(q.offered,"2027-01-11");
-  assert.equal(q.expires,"2027-01-25");
-  assert.equal(q.revisit,"2027-03-26");
-  await check("2027-01-12T05:05Z");
+  assert.equal(q.offered,"2027-03-01");
+  assert.equal(q.expires,"2027-03-15");
+  assert.equal(q.revisit,"2027-05-14");
+  await check("2027-03-02T05:05Z");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM quest_offers").get().n,2);
   const first=JSON.parse(q.data);
   assert.equal(first.objective,objectives[first.dimension][first.category]);
@@ -101,12 +101,12 @@ test("no AI call when on track, skips do not trigger a second attempt",async t=>
   for(const e of full) db.prepare("INSERT INTO lwl_events VALUES(1,'2027-01-08',?,?,NULL,?,?,'0.2')")
     .run(e.dimension,e.category,e.engagement_awarded,e.highlight_points);
   const check=day=>offerIfDue(env,new Date(day+"T05:05Z"),()=>0);
-  await check("2027-01-11");
+  await check("2027-03-01");
   assert.equal(api.mock.callCount(),0);
   db.exec("UPDATE lwl_events SET activity_date='2026-12-31'");
   idea.skip=true;
-  await check("2027-01-12");
-  await check("2027-01-12");
+  await check("2027-03-02");
+  await check("2027-03-02");
   assert.equal(api.mock.callCount(),1);
 });
 
@@ -184,4 +184,36 @@ test("a nature walk stands alone and optional extras stay outside completion",as
   const simple=await previewQuest(env,s=>s,"");
   assert.doesNotMatch(simple,/Optional side quest/);
   assert.ok(simple.includes(idea.invitation));
+});
+
+test("Toronto January is quiet, February offers one variety opportunity, March uses all scores",async t=>{
+  const {env,api,context}=fixture(t);
+  const check=time=>offerIfDue(env,new Date(time),()=>0);
+  await check("2027-02-01T04:59Z");
+  assert.equal(api.mock.callCount(),0);
+  await check("2027-02-01T05:05Z");
+  await check("2027-02-02T05:05Z");
+  assert.equal(api.mock.callCount(),1);
+  assert.equal(context().target.component,"variety");
+  assert.deepEqual([...new Set(needs("2027-02-28",[]).map(c=>c.component))],["variety"]);
+  assert.deepEqual([...new Set(needs("2027-03-01",[]).map(c=>c.component))],
+    ["engagement","variety","highlights"]);
+  assert.deepEqual(needs("2028-01-15",[]),[]);
+});
+
+test("random weekly slots respect split weeks and leap years",()=>{
+  assert.deepEqual(randomDays("2027-01-11"),[]);
+  assert.deepEqual(randomDays("2028-01-31",()=>0),["2028-02-01"]);
+  assert.deepEqual(randomDays("2028-02-28",()=>0),["2028-02-28","2028-03-01"]);
+  for (const value of [0,0.2,0.49,0.9,0.999]) {
+    const days=randomDays("2028-02-28",()=>value);
+    assert.ok(days.filter(d=>d.startsWith("2028-02")).length<=1);
+    assert.equal(randomDays("2027-02-01",()=>value).length,1);
+  }
+});
+
+test("late December offers end before January",async t=>{
+  const {env,db}=fixture(t);
+  await offerIfDue(env,new Date("2027-12-27T05:05Z"),()=>0);
+  assert.equal(db.prepare("SELECT expires FROM quest_offers").get().expires,"2028-01-01");
 });

@@ -16,18 +16,27 @@ export function weekFor(date) {
   return shift(date,-((new Date(date).getUTCDay()+6)%7));
 }
 
+// LWL starts fresh each calendar year. Manual samples are still available.
+const phase = date => date < "2027-02-01" || date.slice(5,7)==="01"
+  ? "observe" : date.slice(5,7)==="02" ? "explore" : "guide";
+
 export function randomDays(monday,random=Math.random) {
-  const first=Math.floor(random()*7);
-  const days=[shift(monday,first)];
-  if (random()<0.5) days.push(shift(monday,(first+1+Math.floor(random()*6))%7));
-  return days.sort();
+  const eligible=Array.from({length:7},(_,i)=>shift(monday,i))
+    .filter(date=>phase(date)!=="observe");
+  if (!eligible.length) return [];
+  const first=pick(eligible,random);
+  // A second slot must fall in March–December, even in a split week.
+  const extra=eligible.filter(date=>date!==first && phase(date)==="guide");
+  if (extra.length && random()<0.5) return [first,pick(extra,random)].sort();
+  return [first];
 }
 
 export function needs(date,events,history=[]) {
+  const mode=phase(date);
+  if (mode==="observe") return [];
   const year=Number(date.slice(0,4));
   const elapsed=(Date.parse(date)-Date.UTC(year,0,1))/DAY;
-  // Give January a week of evidence and allow a 25% margin below linear pace.
-  if (elapsed<7) return [];
+  // Allow a 25% margin below linear pace.
   const pace=elapsed*DAY/(Date.UTC(year+1,0,1)-Date.UTC(year,0,1))*0.75;
   const active=history.filter(q=>!q.completed && date<q.expires);
   if (active.length>=3) return [];
@@ -38,10 +47,10 @@ export function needs(date,events,history=[]) {
     const score=calculateDimensionScore(dimension,relevant);
     const gap=(value,max)=>Math.max(0,1-value/(max*pace));
     const gaps=[
-      ["engagement",gap(score.engagement,50)],
+      ["engagement",mode==="guide" ? gap(score.engagement,50) : 0],
       ["variety",gap(score.variety,30)],
       // A memorable experience is a possibility, never a required outcome.
-      ["highlights",elapsed<60 ? 0 : gap(score.highlights,20)]
+      ["highlights",mode==="guide" ? gap(score.highlights,20) : 0]
     ];
     const used=new Map();
     for (const e of relevant) used.set(e.category,1+(used.get(e.category)||0));
@@ -154,8 +163,8 @@ async function generate(env,date,history,preview=false,random=Math.random) {
   const row=await db.prepare("SELECT data FROM character_profile WHERE character_id=1").first();
   if (!row) return null;
   let options;
-  if (preview && date<"2027-01-08") {
-    // Use samples until launch and the initial observation week are over.
+  if (preview && phase(date)==="observe") {
+    // Use samples during January and before launch.
     options=DIMENSIONS.map(dimension=>({dimension,component:"variety",weight:1,
       categories:LWL_CATEGORIES[dimension].filter(c=>c!=="rehabilitation")}));
   } else {
@@ -175,7 +184,8 @@ async function generate(env,date,history,preview=false,random=Math.random) {
   const content=await writeQuest(env,{date,target,objective,profile,
     avoid:history.filter(q=>date<q.revisit).map(q=>q.objective)});
   if (!content) return null;
-  const expires=shift(date,14);
+  const january = (Number(date.slice(0,4))+1)+"-01-01";
+  const expires = shift(date,14) < january ? shift(date,14) : january;
   return {...target,...content,offered:date,expires,revisit:shift(expires,60+Math.floor(random()*31))};
 }
 
@@ -183,7 +193,7 @@ async function generate(env,date,history,preview=false,random=Math.random) {
 // competing scheduled invocations from publishing two quests on the same day.
 export async function offerIfDue(env,now,random=Math.random) {
   const date=localDay(now);
-  if (date<"2027-01-08") return;
+  if (phase(date)==="observe") return;
   const db=env.DB;
   if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_profile'").first()) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS quest_weeks (monday TEXT PRIMARY KEY,days TEXT NOT NULL)").run();
@@ -218,18 +228,18 @@ export async function previewQuest(env,page,nav) {
     const date=localDay(new Date());
     const db=env.DB;
     const history=[];
-    if (date>="2027-01-08" && await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quest_offers'").first()) {
+    if (phase(date)!=="observe" && await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quest_offers'").first()) {
       const {results}=await db.prepare("SELECT data,completed FROM quest_offers WHERE revisit>?").bind(date).all();
       for (const row of results) history.push({...JSON.parse(row.data),completed:row.completed});
     }
     const q=await generate(env,date,history,true);
     if (!q) return page(nav+"<p>No suitable suggestion this time.</p>"+back);
-    return page(nav+`<section class="panel"><small>${date<"2027-01-08"?"Sample":"LWL preview"} · ${q.dimension} · ${q.category.replaceAll("_"," ")}</small>
+    return page(nav+`<section class="panel"><small>${phase(date)==="observe"?"Sample":"LWL preview"} · ${q.dimension} · ${q.category.replaceAll("_"," ")}</small>
       <h2>${escape(q.title)}</h2><p>${escape(q.invitation)}</p>
       <p><em>What counts</em><br>${escape(q.objective)}</p>
       ${q.optionalExtra ? `<details><summary>Optional side quest</summary><p>${escape(q.optionalExtra)}</p></details>` : ""}
       </section>
-      <p>${date<"2027-01-08"?"Random category until January 8, 2027.":"Based on this year’s "+q.component+" score."} This preview is not saved.</p>
+      <p>${phase(date)==="observe"?"Random sample during the observation period.":"Based on this year’s "+q.component+" score."} This preview is not saved.</p>
       <form method="post" action="/profile/quest-preview"><button type="submit">Preview another</button></form>`+back);
   } catch {
     return page(nav+"<p>Preview unavailable. Please try again later.</p>"+back,503);

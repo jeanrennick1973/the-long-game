@@ -79,7 +79,7 @@ function editor(row, saved) {
       <button name="action" value="save">Save profile</button>
     </form></section>
     ${row ? `<section class="panel"><h3>Quest preview</h3>
-      <p>Preview a quest based on LWL needs. Until January 8, 2027, previews use random categories. This sends your saved background, interests and active circumstances to Gemini. Save any edits first.</p>
+      <p>January previews are random samples. February focuses on variety. From March, previews use all three LWL scores. This sends your saved background, interests and active circumstances to Gemini. Save any edits first.</p>
       <form action="/profile/quest-preview" method="post">
         <button class="secondary" type="submit">Preview a quest</button>
       </form></section>` : ""}
