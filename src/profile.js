@@ -78,6 +78,11 @@ function editor(row, saved) {
         </select></label></fieldset>`).join("")}
       <button name="action" value="save">Save profile</button>
     </form></section>
+    ${row ? `<section class="panel"><h3>Quest preview</h3>
+      <p>Try a sample using a random category. This sends your saved background, interests and active circumstances to Gemini. Save any edits first.</p>
+      <form action="/profile/quest-preview" method="post">
+        <button class="secondary" type="submit">Preview a quest</button>
+      </form></section>` : ""}
     <a class="button secondary" href="/character">Back to Character</a>`;
 }
 

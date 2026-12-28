@@ -1,0 +1,119 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { DIMENSIONS } from "../src/lwl.js";
+import { LWL_CATEGORIES } from "../src/catalogue.js";
+import { weekFor,randomDays,needs,choose,offerIfDue,previewQuest } from "../src/quests.js";
+import worker from "../src/index.js";
+import { BASE_URL } from "../src/auth.js";
+
+const late="2027-12-20";
+const full=DIMENSIONS.flatMap(dimension=>LWL_CATEGORIES[dimension].map(category=>({
+  dimension,category,engagement_awarded:10000,highlight_points:5
+})));
+test("needs follow annual pace with January grace and delayed highlights",()=>{
+  assert.deepEqual(needs("2027-01-07",[]),[]);
+  assert.ok(needs("2027-01-08",[]).length);
+  const quiet=full.map(e=>({...e,highlight_points:0}));
+  assert.deepEqual(needs("2027-02-10",quiet),[]);
+  assert.deepEqual(needs(late,full),[]);
+  assert.ok(needs(late,quiet).every(c=>c.component==="highlights"));
+  const narrow=full.map(e=>e.dimension==="Move"?{...e,category:"endurance"}:e);
+  const gaps=needs(late,narrow);
+  assert.equal(gaps.length,1);
+  assert.equal(gaps[0].dimension,"Move");
+  assert.equal(gaps[0].component,"variety");
+  assert.ok(!gaps[0].categories.includes("endurance"));
+  assert.ok(!gaps[0].categories.includes("rehabilitation"));
+  assert.equal(choose([]),null);
+});
+
+test("one or two distinct days in a Monday week, even over New Year",()=>{
+  assert.equal(weekFor("2027-01-03"),"2026-12-28");
+  assert.deepEqual(randomDays("2026-12-28",()=>0),["2026-12-28","2026-12-29"]);
+  assert.deepEqual(randomDays("2026-12-28",()=>0.99),["2027-01-03"]);
+  const pool=needs(late,[]);
+  for (const [n,style,difficulty] of [[0,"specific","modest"],[0.6,"personalized","adventurous"],[0.95,"broad","bold"]]) {
+    const q=choose(pool,()=>n);
+    assert.equal(q.style,style);
+    assert.equal(q.difficulty,difficulty);
+  }
+});
+
+test("three active quests cap the board and expired quests stay on cooldown",()=>{
+  const q={dimension:"Move",category:"strength",expires:"2027-12-21",revisit:"2028-03-01"};
+  assert.deepEqual(needs(late,[],[q,q,q]),[]);
+  assert.ok(needs(late,[],[q]).every(c=>c.dimension!=="Move"));
+  const move=(date,item)=>needs(date,[],[item]).filter(c=>c.dimension==="Move");
+  assert.ok(move(late,{...q,completed:late}).length>0);
+  const after=move(q.expires,q);
+  assert.ok(after.length && after.every(c=>!c.categories.includes("strength")));
+  assert.ok(move(q.revisit,q).some(c=>c.categories.includes("strength")));
+});
+
+function fixture(t) {
+  const db=new DatabaseSync(":memory:");
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE character_profile(character_id,data);
+    CREATE TABLE lwl_events(character_id,activity_date,dimension,category,subcategory,engagement_awarded,highlight_points,rule_version)`);
+  db.prepare("INSERT INTO character_profile VALUES(1,?)").run(JSON.stringify({
+    background:"Synthetic",interests:"Pottery",circumstances:[
+      {text:"Old context",until:"2026-01-01"},{text:"Current context",until:""}
+    ]}));
+  const env={GEMINI_API_KEY:"test",DB:{prepare(sql){
+    const stmt=db.prepare(sql);
+    const bind=(...args)=>({run:()=>stmt.run(...args),first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)})});
+    return {bind,...bind()};
+  }}};
+  let context;
+  const idea={skip:false,title:"<script>Example</script>",invitation:"Try an unfamiliar activity.",objective:"Try a new skill."};
+  const api=t.mock.method(globalThis,"fetch",async(_,options)=>{
+    context=JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(idea)}]}}]});
+  });
+  return {db,env,api,idea,context:()=>context};
+}
+
+test("two daily checks issue only once and respect active circumstances and expiry",async t=>{
+  const {db,env,api,context}=fixture(t);
+  const check=time=>offerIfDue(env,new Date(time),()=>0);
+  await check("2027-01-11T04:59Z");
+  assert.equal(api.mock.callCount(),0);
+  await check("2027-01-11T05:05Z");
+  await check("2027-01-11T07:05Z");
+  assert.equal(api.mock.callCount(),1);
+  assert.deepEqual(context().profile.circumstances,[{text:"Current context",until:""}]);
+  const q=db.prepare("SELECT * FROM quest_offers").get();
+  assert.equal(q.offered,"2027-01-11");
+  assert.equal(q.expires,"2027-01-25");
+  assert.equal(q.revisit,"2027-03-26");
+  await check("2027-01-12T05:05Z");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM quest_offers").get().n,1);
+  assert.deepEqual(context().avoid,["Try a new skill."]);
+});
+
+test("no AI call when on track, skips do not trigger a second attempt",async t=>{
+  const {env,db,api,idea}=fixture(t);
+  for(const e of full) db.prepare("INSERT INTO lwl_events VALUES(1,'2027-01-08',?,?,NULL,?,?,'0.2')")
+    .run(e.dimension,e.category,e.engagement_awarded,e.highlight_points);
+  const check=day=>offerIfDue(env,new Date(day+"T05:05Z"),()=>0);
+  await check("2027-01-11");
+  assert.equal(api.mock.callCount(),0);
+  db.exec("UPDATE lwl_events SET activity_date='2026-12-31'");
+  idea.skip=true;
+  await check("2027-01-12");
+  await check("2027-01-12");
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("preview requires login and same origin, escapes text and creates no quest records",async t=>{
+  const {env,db}=fixture(t);
+  Object.assign(env,{GOOGLE_CLIENT_ID:"test",GOOGLE_CLIENT_SECRET:"test",ALLOWED_EMAIL:"test@example.org",SESSION_SECRET:"test"});
+  const request=origin=>new Request(BASE_URL+"/profile/quest-preview",{method:"POST",headers:{Origin:origin}});
+  assert.equal((await worker.fetch(request(BASE_URL),env)).status,401);
+  assert.equal((await worker.fetch(request("https://example.org"),env)).status,403);
+  const html=await previewQuest(env,s=>s,"");
+  assert.match(html,/&lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>/);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'quest_%'").get().n,0);
+});

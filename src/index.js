@@ -1,3 +1,4 @@
+import { previewQuest } from "./quests.js";
 import { PROFILE_CSS, profilePage, reviewProfile } from "./profile.js";
 import { runSchedule } from "./backup.js";
 import { backupAuth, driveAccessToken } from "./backup-auth.js";
@@ -284,6 +285,10 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/profile/quest-preview" && request.method === "POST") {
+        return await previewQuest(env, page, navigation("/character"));
       }
 
       if (url.pathname === "/profile") {
