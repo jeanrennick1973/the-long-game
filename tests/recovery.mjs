@@ -1,3 +1,8 @@
+import { getChronicle, renderChronicle } from "../src/chronicle.js";
+import { processRewards } from "../src/reward-store.js";
+import { renderReceipt } from "../src/reward-notice.js";
+import { activeQuests } from "../src/quests.js";
+import { retainMatches } from "../src/quest-recognition.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +36,7 @@ function fixture(t) {
   const env = { GEMINI_API_KEY:"mock", DB: {
     prepare(sql) {
       const stmt = db.prepare(sql);
-      return { run:()=>stmt.run(), bind(...args) {
+      return { all:()=>({results:stmt.all()}), first:()=>stmt.get(), run:()=>stmt.run(), bind(...args) {
         return {
           first:()=>stmt.get(...args),
           all:()=>({results:stmt.all(...args)}),
@@ -238,4 +243,92 @@ test("failed key insert rolls back the entry and retry preserves pending status"
   }),env),/forced/);
   assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
   assert.equal(api.mock.callCount(),1);
+});
+
+function questFixture(t){
+  const f=fixture(t);
+  f.db.exec("CREATE TABLE quest_offers(offered TEXT PRIMARY KEY,expires TEXT,revisit TEXT,completed TEXT,data TEXT)");
+  const offer={offered:"2027-02-02",expires:"2027-02-16",title:"Keys & Strings",
+    invitation:"Try a new guitar technique.",optionalExtra:"Invent a story.",
+    objective:"Make music using an unfamiliar instrument, style or technique."};
+  f.db.prepare("INSERT INTO quest_offers VALUES(?,?,'2027-04-30',NULL,?)")
+    .run(offer.offered,offer.expires,JSON.stringify(offer));
+  const words="I improvised at the piano for the first time.";
+  const item={...result.activities[0],description:words,quest_matches:[
+    {offered:offer.offered,evidence:words},{offered:offer.offered,evidence:words}
+  ]};
+  const api=t.mock.method(globalThis,"fetch",async()=>Response.json({
+    candidates:[{content:{parts:[{text:JSON.stringify({activities:[item]})}]}}]
+  }));
+  return {...f,api,offer,words};
+}
+
+test("equivalent activity completes once with the ordinary scores and one Chronicle entry",async t=>{
+  const {env,get,api,offer,words}=questFixture(t);
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2027-02-10T14:00Z")});
+  const send=()=>submitActivity(new Request("https://example.test/activity",{
+    method:"POST",body:new URLSearchParams({activity:words,submission:crypto.randomUUID()})
+  }),env);
+  await send();
+  const body=JSON.parse(api.mock.calls[0].arguments[1].body);
+  assert.ok(body.systemInstruction.parts[0].text.includes(offer.objective));
+  assert.ok(!body.systemInstruction.parts[0].text.includes(offer.invitation));
+  assert.ok(!body.systemInstruction.parts[0].text.includes(offer.optionalExtra));
+  assert.equal(api.mock.callCount(),1);
+  assert.equal(get("SELECT completed FROM quest_offers").completed,"2027-02-10");
+  assert.equal((await activeQuests(env)).length,0);
+  assert.equal(get("SELECT xp FROM attributes").xp,10);
+  assert.equal(get("SELECT banked_development FROM attributes").banked_development,0);
+  assert.equal(get("SELECT count(*) n FROM reward_log").n,1);
+  assert.equal(get("SELECT highlight_points FROM lwl_events").highlight_points,0);
+  const data=JSON.parse(get("SELECT interpreted_data FROM activity_log").interpreted_data);
+  assert.deepEqual(data.receipt.quests,[{index:0,title:offer.title}]);
+  assert.match(renderReceipt(data.receipt),/Keys &amp; Strings/);
+  await send();
+  const next=JSON.parse(api.mock.calls[1].arguments[1].body);
+  assert.ok(!next.generationConfig.responseSchema.properties.activities.items.properties.quest_matches);
+  const chronicle=await getChronicle(env);
+  assert.equal(chronicle.months[0].entries.length,1);
+  assert.match(renderChronicle(chronicle),/Quest completed · Keys &amp; Strings/);
+  assert.equal(get("SELECT xp FROM attributes").xp,20);
+});
+
+test("failed reward batch leaves quest open, then recovery uses entry date after expiry",async t=>{
+  const {db,get,add,retry,due,words,api}=questFixture(t);
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2027-02-17T12:00Z")});
+  add();
+  db.prepare("UPDATE activity_log SET activity_date='2027-02-15',original_input=?").run(words);
+  db.exec("CREATE TRIGGER fail BEFORE UPDATE ON quest_offers BEGIN SELECT RAISE(ABORT,'forced'); END");
+  await retry();
+  assert.equal(get("SELECT status FROM activity_log").status,"interpreted");
+  assert.equal(get("SELECT completed FROM quest_offers").completed,null);
+  assert.equal(get("SELECT xp FROM attributes").xp,0);
+  db.exec("DROP TRIGGER fail");
+  due(); await retry();
+  assert.equal(get("SELECT completed FROM quest_offers").completed,"2027-02-15");
+  assert.equal(api.mock.callCount(),1);
+  assert.equal(get("SELECT xp FROM attributes").xp,10);
+});
+
+test("a second staged match and out-of-window entries cannot claim the same quest",async t=>{
+  const {db,env,add,offer}=questFixture(t);
+  for (const date of ["2027-02-01","2027-02-16","2027-02-03","2027-02-04"]){
+    add("interpreted");
+    const row=db.prepare("SELECT max(id) id FROM activity_log").get();
+    db.prepare("UPDATE activity_log SET activity_date=?,interpreted_data=? WHERE id=?")
+      .run(date,JSON.stringify({activities:[{...result.activities[0],questOffers:[offer.offered]}]}),row.id);
+    await processRewards(row.id,env);
+  }
+  const rows=db.prepare("SELECT interpreted_data FROM activity_log ORDER BY id").all();
+  assert.deepEqual(rows.map(r=>JSON.parse(r.interpreted_data).receipt.quests.length),[0,0,1,0]);
+});
+
+test("ignore invented evidence, excluded activities and unknown offers",()=>{
+  const offered="2027-02-02";
+  const data={receipt:{quests:["fake"]},activities:[
+    {classification:"excluded",quest_matches:[{offered,evidence:original}]},
+    {questOffers:[offered],quest_matches:[{offered,evidence:"invented"},{offered:"unknown",evidence:original}]}
+  ]};
+  retainMatches(data,[{offered}],original);
+  assert.deepEqual(data,{activities:[{classification:"excluded"},{}]});
 });

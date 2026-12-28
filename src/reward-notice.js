@@ -116,12 +116,19 @@ export function renderReceipt(receipt, id = 0) {
       </div>`;
   }).join("");
 
-  if (!rows && !milestones && !levels && !promotion) return recorded;
+  const quests = (receipt.quests || []).map(q => `
+    <div class="award-event">
+      <small>✦ Quest completed</small>
+      <div class="level-title">${text(q.title)}</div>
+    </div>`).join("");
+
+  if (!rows && !milestones && !quests && !levels && !promotion) return recorded;
   return `
     <section class="award-notice" role="status">
       <h2>✦ Entry recorded</h2>
       ${rows}
       ${milestones}
+      ${quests}
       ${levels}
       ${promotion ? ceremony(promotion, id) : ""}
     </section>`;

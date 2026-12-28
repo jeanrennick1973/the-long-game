@@ -1,3 +1,4 @@
+import { questStatements } from "./quest-recognition.js";
 import { characterRank } from "./character.js";
 import { annualRunningRewards } from "./running-milestones.js";
 
@@ -155,6 +156,7 @@ export async function processRewards(activityId, env) {
     advancements.findLast(a => a.attribute === attribute.name)?.to ?? attribute
   ));
   interpretation.receipt = {
+    quests: [],
     ordinary,
     bonuses: bonuses.map(b => ({
       attribute: b.attribute,
@@ -174,6 +176,7 @@ export async function processRewards(activityId, env) {
     `).bind(JSON.stringify(interpretation), activityId)
   );
 
+  statements.push(...questStatements(env.DB, activity, interpretation));
   await env.DB.batch(statements);
 
   return {

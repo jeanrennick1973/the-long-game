@@ -109,7 +109,7 @@ export async function submitActivity(request, env) {
 
   try {
     const interpretation = await interpretActivity(
-      input.trim(), env
+      input.trim(), env, undefined, activityDate
     );
 
     const update = await env.DB.prepare(`

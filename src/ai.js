@@ -1,3 +1,4 @@
+import { objectivesForEntry, questPrompt, questSchema, retainMatches } from "./quest-recognition.js";
 import {
   LWL_CATEGORIES,
   isValidCategory
@@ -1014,11 +1015,12 @@ function validateCategories(interpretation) {
   }
 }
 
-export async function interpretActivity(input, env, signal) {
+export async function interpretActivity(input, env, signal, entryDate) {
   if (!env.GEMINI_API_KEY) {
     throw new Error("Gemini API key not configured.");
   }
 
+  const quests = await objectivesForEntry(env.DB, entryDate);
   const response = await fetch(
     "https://generativelanguage.googleapis.com/v1beta/models/" +
     MODEL + ":generateContent",
@@ -1031,7 +1033,7 @@ export async function interpretActivity(input, env, signal) {
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }]
+          parts: [{ text: quests.length ? SYSTEM_PROMPT + questPrompt(quests,entryDate) : SYSTEM_PROMPT }]
         },
         contents: [{
           role: "user",
@@ -1040,7 +1042,7 @@ export async function interpretActivity(input, env, signal) {
         generationConfig: {
           temperature: 0.1,
           responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA
+          responseSchema: quests.length ? questSchema(RESPONSE_SCHEMA) : RESPONSE_SCHEMA
         }
       })
     }
@@ -1078,5 +1080,6 @@ export async function interpretActivity(input, env, signal) {
     checkJigsaw(activity, input, onlyPuzzle);
   }
 
+  retainMatches(interpretation,quests,input);
   return interpretation;
 }

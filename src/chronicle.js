@@ -126,7 +126,7 @@ export async function getChronicle(env) {
     }
 
     const submission = [];
-    for (const activity of interpretation.activities) {
+    for (const [index,activity] of interpretation.activities.entries()) {
       if (activity.classification === "excluded") {
         continue;
       }
@@ -135,6 +135,11 @@ export async function getChronicle(env) {
       const recognition = annualMilestones(activity, counts);
       milestones.push(...recognition);
       const distinctions = getDistinctions(activity);
+      for (const quest of interpretation.receipt?.quests || []) {
+        if (quest.index===index) distinctions.push({
+          type:"quest", symbol:"✦", label:"Quest completed · "+quest.title
+        });
+      }
       if (milestones.length) {
         // Replace the generic milestone marker with specific labels.
         const generic = distinctions.findIndex(d => d.type === "milestone");
@@ -367,6 +372,8 @@ export const CHRONICLE_CSS = `
   .chronicle-badge.achievement {
     color: #a7b9d1;
   }
+
+  .chronicle-badge.quest { color:#9cd4bc; }
 
   .chronicle-badge.milestone {
     color: #b9abcd;

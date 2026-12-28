@@ -43,7 +43,7 @@ export async function recoverSavedEntry(env) {
   `).run();
 
   const entry = await env.DB.prepare(`
-    SELECT a.id, a.original_input, a.status
+    SELECT a.id, a.original_input, a.status, a.activity_date
     FROM activity_log a
     LEFT JOIN activity_retries r
       ON r.activity_id = a.id AND r.stage = a.status
@@ -63,7 +63,7 @@ export async function recoverSavedEntry(env) {
       attempt = await claim(env, entry.id, stage);
       if (!attempt) return;
       const interpretation = await interpretActivity(
-        entry.original_input, env, AbortSignal.timeout(20000)
+        entry.original_input, env, AbortSignal.timeout(20000), entry.activity_date
       );
       const saved = await env.DB.prepare(`
         UPDATE activity_log SET interpreted_data = ?, status = 'interpreted'
