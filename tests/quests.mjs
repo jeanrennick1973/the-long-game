@@ -151,3 +151,17 @@ test("after the observation week preview follows a real gap and ignores AI chang
   assert.ok(html.includes(objective));
   assert.ok(!html.includes(idea.objective));
 });
+
+test("quest previews request plain language and secular discovery and skip long invitations",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-28T14:00Z")});
+  const {env,idea,api}=fixture(t);
+  idea.invitation="Try a traditional game from another country. Beginner’s luck is encouraged.";
+  const sample=await previewQuest(env,s=>s,"");
+  assert.ok(sample.includes(idea.invitation));
+  const prompt=JSON.parse(api.mock.calls[0].arguments[1].body).systemInstruction.parts[0].text;
+  assert.match(prompt,/Start with a clear action/);
+  assert.match(prompt,/Keep cultural discovery secular/);
+  assert.match(prompt,/own stated tradition/);
+  idea.invitation="Word ".repeat(41);
+  assert.match(await previewQuest(env,s=>s,""),/No suitable suggestion/);
+});
