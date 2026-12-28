@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { DIMENSIONS } from "../src/lwl.js";
 import { LWL_CATEGORIES } from "../src/catalogue.js";
-import { weekFor,randomDays,needs,choose,offerIfDue,previewQuest } from "../src/quests.js";
+import { canOffer,weekFor,randomDays,needs,choose,offerIfDue,previewQuest } from "../src/quests.js";
 import worker from "../src/index.js";
 import { BASE_URL } from "../src/auth.js";
 
@@ -216,4 +216,32 @@ test("late December offers end before January",async t=>{
   const {env,db}=fixture(t);
   await offerIfDue(env,new Date("2027-12-27T05:05Z"),()=>0);
   assert.equal(db.prepare("SELECT expires FROM quest_offers").get().expires,"2028-01-01");
+});
+
+test("on-pace years stay quiet and isolated gaps have a spaced monthly cap",()=>{
+  const date="2027-05-31";
+  assert.equal(canOffer(date,needs(date,full),[]),false);
+  const one=[{dimension:"Learn",component:"variety",weight:1}];
+  assert.equal(canOffer(date,one,[]),true);
+  assert.equal(canOffer(date,one,[{offered:"2027-05-17"}]),true);
+  assert.equal(canOffer(date,one,[{offered:"2027-05-01"},{offered:"2027-05-16"}]),false);
+  const completed=[{offered:date,completed:date}];
+  assert.equal(canOffer("2027-06-01",one,completed),false);
+  const mild={dimension:"Explore",component:"engagement",weight:0.2};
+  assert.equal(canOffer("2027-06-01",[...one,mild],completed),false);
+  assert.equal(canOffer("2027-06-01",[...one,{...mild,weight:0.5}],completed),true);
+  assert.equal(canOffer("2027-06-01",[...one,{...mild,component:"highlights",weight:1}],completed),false);
+});
+
+test("a highlight gap alone yields only two generation calls in five weeks",async t=>{
+  const {env,db,api,idea}=fixture(t);
+  for(const e of full) db.prepare("INSERT INTO lwl_events VALUES(1,'2027-01-08',?,?,NULL,?,0,'0.2')")
+    .run(e.dimension,e.category,e.engagement_awarded);
+  for (const d of ["01","08","15","22","29"]) {
+    idea.title="Quest "+d;
+    await offerIfDue(env,new Date("2027-03-"+d+"T05:05Z"),()=>0);
+  }
+  assert.equal(api.mock.callCount(),2);
+  assert.deepEqual(db.prepare("SELECT offered FROM quest_offers ORDER BY offered").all()
+    .map(q=>q.offered),["2027-03-01","2027-03-15"]);
 });

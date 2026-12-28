@@ -69,6 +69,23 @@ export function needs(date,events,history=[]) {
   return candidates;
 }
 
+// Weekly draws are opportunities, never quotas. Only substantial shortfalls
+// in multiple dimensions warrant the weekly pace. Highlights alone never do.
+export function canOffer(date,candidates,history) {
+  if (!candidates.length || phase(date)==="observe") return false;
+  const substantial=new Set(candidates.filter(c=>
+    c.component!=="highlights" && c.weight>=0.5
+  ).map(c=>c.dimension));
+  if (substantial.size>=2) return true;
+
+  // Count offers regardless of completion. Check spacing across month ends too.
+  const month=date.slice(0,7);
+  const cutoff=shift(date,-14);
+  const recent=history.filter(q=>q.offered<=date);
+  return !recent.some(q=>q.offered>cutoff) &&
+    recent.filter(q=>q.offered.startsWith(month)).length<2;
+}
+
 export function choose(candidates,random=Math.random) {
   if (!candidates.length) return null;
   let draw=random()*candidates.reduce((n,c)=>n+c.weight,0);
@@ -176,6 +193,7 @@ async function generate(env,date,history,preview=false,random=Math.random) {
       engagement_awarded:Number(e.engagement_awarded||0),
       highlight_points:Number(e.highlight_points||0)})),history);
   }
+  if (!preview && !canOffer(date,options,history)) return null;
   const target=choose(options,random);
   if (!target) return null;
   const objective=objectives[target.dimension][target.category];
