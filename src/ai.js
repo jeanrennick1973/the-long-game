@@ -1021,6 +1021,10 @@ export async function interpretActivity(input, env, signal, entryDate) {
   }
 
   const quests = await objectivesForEntry(env.DB, entryDate);
+  return interpretWithObjectives(input, env.GEMINI_API_KEY, signal, entryDate, quests);
+}
+
+export async function interpretWithObjectives(input, apiKey, signal, entryDate, quests) {
   const response = await fetch(
     "https://generativelanguage.googleapis.com/v1beta/models/" +
     MODEL + ":generateContent",
@@ -1029,7 +1033,7 @@ export async function interpretActivity(input, env, signal, entryDate) {
       signal,
       headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": env.GEMINI_API_KEY
+        "x-goog-api-key": apiKey
       },
       body: JSON.stringify({
         systemInstruction: {

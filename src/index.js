@@ -1,3 +1,4 @@
+import { questCheck } from "./quest-check.js";
 import { previewQuest, activeQuests, questBoard, offerIfDue, QUEST_CSS } from "./quests.js";
 import { PROFILE_CSS, profilePage, reviewProfile } from "./profile.js";
 import { runSchedule } from "./backup.js";
@@ -287,6 +288,10 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/profile/quest-check" && ["GET","POST"].includes(request.method)) {
+        return await questCheck(request.method, env.GEMINI_API_KEY, page);
       }
 
       if (url.pathname === "/quests" && request.method === "GET") {

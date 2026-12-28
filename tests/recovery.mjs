@@ -332,3 +332,26 @@ test("ignore invented evidence, excluded activities and unknown offers",()=>{
   retainMatches(data,[{offered}],original);
   assert.deepEqual(data,{activities:[{classification:"excluded"},{}]});
 });
+
+import { questCheck } from "../src/quest-check.js";
+test("private quest rehearsal uses fixed samples and reports only validated matches",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async (_,options)=>{
+    const body=JSON.parse(options.body);
+    const input=body.contents[0].parts[0].text;
+    const evidence="I spent this afternoon exploring the wooded trails in Gatineau Park.";
+    const item={...result.activities[0],quest_matches:input.includes(evidence)
+      ? [{offered:"2027-02-02",evidence}] : []};
+    return Response.json({candidates:[{content:{parts:[{text:JSON.stringify({activities:[item]})}]}}]});
+  });
+  const page=s=>s;
+  assert.match(await questCheck("GET","mock",page),/Run both examples/);
+  assert.equal(api.mock.callCount(),0);
+  const html=await questCheck("POST","mock",page);
+  assert.equal(api.mock.callCount(),2);
+  assert.match(html,/Pass<\/strong> · Quest recognized/);
+  assert.match(html,/Pass<\/strong> · No credit/);
+  api.mock.mockImplementation(async()=>{throw new Error("private details")});
+  const failure=await questCheck("POST","mock",page);
+  assert.match(failure,/Inconclusive/);
+  assert.doesNotMatch(failure,/private details|Pass/);
+});
