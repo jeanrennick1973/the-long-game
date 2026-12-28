@@ -1,4 +1,4 @@
-import { previewQuest } from "./quests.js";
+import { previewQuest, activeQuests, questBoard, offerIfDue, QUEST_CSS } from "./quests.js";
 import { PROFILE_CSS, profilePage, reviewProfile } from "./profile.js";
 import { runSchedule } from "./backup.js";
 import { backupAuth, driveAccessToken } from "./backup-auth.js";
@@ -206,6 +206,7 @@ function page(content, status = 200) {
     ${ACTIVITY_CSS}
     ${NOTICE_CSS}
     ${LWL_CSS}
+    ${QUEST_CSS}
     ${JOURNAL_CSS}
         ${CHRONICLE_CSS}
 
@@ -253,6 +254,7 @@ export default {
       await runSchedule(env, driveAccessToken, now);
     } finally {
       await reviewProfile(env, now).catch(() => console.warn("Profile review deferred."));
+      await offerIfDue(env, now).catch(() => console.warn("Quest generation deferred."));
     }
   },
 
@@ -285,6 +287,11 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/quests" && request.method === "GET") {
+        const now = new Date();
+        return page(navigation("/lwl") + questBoard(await activeQuests(env, now), now));
       }
 
       if (url.pathname === "/profile/quest-preview" && request.method === "POST") {
@@ -396,11 +403,11 @@ export default {
         url.pathname === "/lwl" &&
         request.method === "GET"
       ) {
-        const lwl = await getLwlDashboard(env);
+        const [lwl, quests] = await Promise.all([getLwlDashboard(env), activeQuests(env)]);
 
         return page(`
           ${navigation("/lwl")}
-          ${renderLwlDashboard(lwl)}
+          ${renderLwlDashboard(lwl, quests.length)}
         `);
       }
 

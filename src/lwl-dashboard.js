@@ -33,7 +33,7 @@ export async function getLwlDashboard(env) {
   return { year, scores };
 }
 
-export function renderLwlDashboard(data) {
+export function renderLwlDashboard(data, activeCount = 0) {
   const rows = data.scores.map(score => `
     <div class="lwl-dimension">
       <div class="lwl-label">
@@ -55,12 +55,23 @@ export function renderLwlDashboard(data) {
     <section class="lwl-panel">
       <h2>Life Well Lived</h2>
       <p class="lwl-year">${data.year}</p>
+      <a class="quest-link" href="/quests">✦ Quest Board${activeCount ? " · " + activeCount + " active" : ""}</a>
       ${rows}
     </section>
   `;
 }
 
 export const LWL_CSS = `
+  .quest-link {
+    display:block;
+    padding:12px;
+    border:1px solid #776047;
+    color:#e0bf99;
+    border-radius:8px;
+    text-decoration:none;
+  }
+  .quest-link:hover, .quest-link:focus-visible { background:#292e38; }
+
   .lwl-panel {
     margin-top: 24px;
     padding: 20px;

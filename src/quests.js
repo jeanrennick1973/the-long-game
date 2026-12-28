@@ -207,7 +207,7 @@ async function generate(env,date,history,preview=false,random=Math.random) {
   return {...target,...content,offered:date,expires,revisit:shift(expires,60+Math.floor(random()*31))};
 }
 
-// The quest board will enable this job. A single row per offer date prevents
+// A single row per offer date prevents
 // competing scheduled invocations from publishing two quests on the same day.
 export async function offerIfDue(env,now,random=Math.random) {
   const date=localDay(now);
@@ -239,9 +239,65 @@ export async function offerIfDue(env,now,random=Math.random) {
     .bind(date,quest.expires,quest.revisit,JSON.stringify(quest)).run();
 }
 
+const escape = s => String(s).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+
+function questCard(q, label) {
+  return `<article class="panel quest-card">
+    <small>${escape(q.dimension)} · ${escape(q.category.replaceAll("_"," "))}</small>
+    <h3>${escape(q.title)}</h3>
+    <p>${escape(q.invitation)}</p>
+    <div class="quest-purpose"><em>What counts</em><p>${escape(q.objective)}</p></div>
+    ${q.optionalExtra ? `<details><summary>Optional side quest</summary><p>${escape(q.optionalExtra)}</p></details>` : ""}
+    <footer>${escape(label)}</footer>
+  </article>`;
+}
+
+export async function activeQuests(env,now=new Date()) {
+  const date=localDay(now);
+  if (phase(date)==="observe") return [];
+  const db=env.DB;
+  if (!await db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='quest_offers'").first()) return [];
+  const {results}=await db.prepare(`SELECT data, expires FROM quest_offers
+    WHERE completed IS NULL AND offered<=? AND expires>?
+    ORDER BY expires, offered LIMIT 3`).bind(date,date).all();
+  return results.map(row=>({...JSON.parse(row.data),expires:row.expires}));
+}
+
+export function questBoard(quests,now=new Date()) {
+  const date=localDay(now);
+  const cards=quests.map(q=>{
+    const lastDay=new Date(shift(q.expires,-1)).toLocaleDateString("en-CA",{
+      month:"long",day:"numeric",timeZone:"UTC"
+    });
+    return questCard(q,"Available through "+lastDay);
+  }).join("");
+  const quiet=phase(date)==="observe"
+    ? "January is for finding your rhythm. The first quests can appear in February."
+    : "No quests at the moment. Enjoy the open road.";
+  return `<section class="quest-board">
+    <h2>Quest Board</h2>
+    ${cards || `<div class="panel"><span aria-hidden="true">── ✦ ──</span><p>${quiet}</p></div>`}
+    <p class="quest-note">Quests are optional. A different activity that fits the purpose counts too.</p>
+    <a class="button secondary" href="/lwl">Back to Life Well Lived</a>
+  </section>`;
+}
+
+export const QUEST_CSS = `
+  .quest-board h2 { font-weight:normal; letter-spacing:.08em; }
+  .quest-card { overflow-wrap:anywhere; margin-top:20px; }
+  .quest-card small { color:#deb886; letter-spacing:.05em; }
+  .quest-card h3 { margin:14px auto; font-size:1.45rem; line-height:1.2; text-wrap:balance; }
+  .quest-card p { color:#d8dbe1; line-height:1.55; }
+  .quest-purpose { border-top:1px solid #49433d; padding-top:16px; }
+  .quest-purpose p { margin:6px 0; }
+  .quest-card details { margin:14px auto 0; }
+  .quest-card summary { color:#9cd4bc; padding:12px 0; cursor:pointer; }
+  .quest-card details p { margin:0 0 10px; font-style:italic; }
+  .quest-card footer,.quest-note { font-size:.9rem; margin-top:16px; color:#a7adb7; }
+`;
+
 export async function previewQuest(env,page,nav) {
   const back='<a class="button secondary" href="/profile">Back to profile</a>';
-  const escape=s=>s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
   try {
     const date=localDay(new Date());
     const db=env.DB;
@@ -252,12 +308,9 @@ export async function previewQuest(env,page,nav) {
     }
     const q=await generate(env,date,history,true);
     if (!q) return page(nav+"<p>No suitable suggestion this time.</p>"+back);
-    return page(nav+`<section class="panel"><small>${phase(date)==="observe"?"Sample":"LWL preview"} · ${q.dimension} · ${q.category.replaceAll("_"," ")}</small>
-      <h2>${escape(q.title)}</h2><p>${escape(q.invitation)}</p>
-      <p><em>What counts</em><br>${escape(q.objective)}</p>
-      ${q.optionalExtra ? `<details><summary>Optional side quest</summary><p>${escape(q.optionalExtra)}</p></details>` : ""}
-      </section>
-      <p>${phase(date)==="observe"?"Random sample during the observation period.":"Based on this year’s "+q.component+" score."} This preview is not saved.</p>
+    const label=phase(date)==="observe" ? "Sample · Random category" : "LWL preview · "+q.component;
+    return page(nav+`<h2>Quest preview</h2>${questCard(q,label)}
+      <p>This preview is not saved.</p>
       <form method="post" action="/profile/quest-preview"><button type="submit">Preview another</button></form>`+back);
   } catch {
     return page(nav+"<p>Preview unavailable. Please try again later.</p>"+back,503);

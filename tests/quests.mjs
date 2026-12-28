@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { DIMENSIONS } from "../src/lwl.js";
 import { LWL_CATEGORIES } from "../src/catalogue.js";
-import { canOffer,weekFor,randomDays,needs,choose,offerIfDue,previewQuest } from "../src/quests.js";
+import { activeQuests,questBoard,canOffer,weekFor,randomDays,needs,choose,offerIfDue,previewQuest } from "../src/quests.js";
 import worker from "../src/index.js";
 import { BASE_URL } from "../src/auth.js";
 
@@ -177,7 +177,7 @@ test("a nature walk stands alone and optional extras stay outside completion",as
   const html=await previewQuest(env,s=>s,"");
   assert.match(html,/Explore · nature/);
   assert.ok(html.includes(idea.invitation));
-  assert.ok(html.includes("What counts</em><br>"+objectives.Explore.nature+"</p>"));
+  assert.ok(html.includes("What counts</em><p>"+objectives.Explore.nature+"</p>"));
   assert.match(html,/<details><summary>Optional side quest<\/summary><p>Invent a &lt;nickname&gt;/);
   assert.doesNotMatch(objectives.Explore.nature,/never|identify|track|count/i);
   idea.optionalExtra="Word ".repeat(16);
@@ -244,4 +244,61 @@ test("a highlight gap alone yields only two generation calls in five weeks",asyn
   assert.equal(api.mock.callCount(),2);
   assert.deepEqual(db.prepare("SELECT offered FROM quest_offers ORDER BY offered").all()
     .map(q=>q.offered),["2027-03-01","2027-03-15"]);
+});
+
+test("scheduled offer is displayed through its last Toronto day, with no extra calls on reads",async t=>{
+  const {env,db,api,idea}=fixture(t);
+  t.mock.method(Math,"random",()=>0.16);
+  const now=new Date("2027-02-02T05:05Z");
+  assert.deepEqual(await activeQuests(env,now),[]);
+  idea.optionalExtra="No <extra> equipment.";
+  await worker.scheduled({scheduledTime:now.getTime()},env);
+  const quests=await activeQuests(env,now);
+  assert.equal(quests.length,1);
+  const html=questBoard(quests,now);
+  assert.match(html,/Available through February 15/);
+  assert.match(html,/No &lt;extra&gt; equipment/);
+  assert.doesNotMatch(html,/<script>/);
+  assert.equal((await activeQuests(env,new Date("2027-02-16T04:59:59Z"))).length,1);
+  assert.equal((await activeQuests(env,new Date("2027-02-16T05:00Z"))).length,0);
+  db.exec("UPDATE quest_offers SET completed='2027-02-02'");
+  assert.equal((await activeQuests(env,now)).length,0);
+  assert.equal(api.mock.callCount(),1);
+});
+
+test("LWL and the private board show only current offers, in expiry order",async t=>{
+  const {env,db,api}=fixture(t);
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2027-03-10T16:00Z")});
+  Object.assign(env,{GOOGLE_CLIENT_ID:"test",GOOGLE_CLIENT_SECRET:"test",
+    SESSION_SECRET:"local",ALLOWED_EMAIL:"test@example.org"});
+  const get=(path,cookie="")=>worker.fetch(new Request(BASE_URL+path,{headers:{cookie}}),env);
+  assert.equal((await get("/quests")).status,401);
+  api.mock.mockImplementation(async url=>Response.json(url.includes("userinfo")
+    ? {email_verified:true,email:env.ALLOWED_EMAIL} : {access_token:"test"}));
+  const start=await get("/auth/login");
+  const state=new URL(start.headers.get("Location")).searchParams.get("state");
+  const cookieOf=res=>res.headers.getSetCookie()[0].split(";")[0];
+  const cookie=cookieOf(await get("/auth/callback?state="+state+"&code=test",cookieOf(start)));
+  assert.match(await (await get("/quests",cookie)).text(),/No quests at the moment/);
+  db.exec("CREATE TABLE quest_offers(offered,expires,completed,data)");
+  const insert=(title,start,end,completed=null)=>db.prepare("INSERT INTO quest_offers VALUES(?,?,?,?)")
+    .run(start,end,completed,JSON.stringify({title,dimension:"Learn",category:"reading",
+      objective:"Read something unfamiliar.",invitation:"Try a different subject."}));
+  insert("Later","2027-03-09","2027-03-23");
+  insert("Sooner","2027-03-01","2027-03-15");
+  insert("Expired","2027-02-24","2027-03-10");
+  insert("Done","2027-03-03","2027-03-17","2027-03-08");
+  insert("Future","2027-03-11","2027-03-25");
+  const html=await (await get("/quests",cookie)).text();
+  assert.ok(html.indexOf("Sooner")>=0 && html.indexOf("Sooner")<html.indexOf("Later"));
+  assert.doesNotMatch(html,/Expired|Done|Future/);
+  assert.match(await (await get("/lwl",cookie)).text(),/Quest Board · 2 active/);
+  assert.doesNotMatch(await (await get("/",cookie)).text(),/Quest Board/);
+  assert.equal(api.mock.callCount(),2);
+});
+
+test("January board stays quiet without requiring quest tables",async()=>{
+  const now=new Date("2027-01-15T12:00Z");
+  const cards=await activeQuests({},now);
+  assert.match(questBoard(cards,now),/January is for finding your rhythm/);
 });
