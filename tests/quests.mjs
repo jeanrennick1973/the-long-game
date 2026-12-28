@@ -1,3 +1,4 @@
+import { objectives } from "../src/quest-objectives.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -88,8 +89,11 @@ test("two daily checks issue only once and respect active circumstances and expi
   assert.equal(q.expires,"2027-01-25");
   assert.equal(q.revisit,"2027-03-26");
   await check("2027-01-12T05:05Z");
-  assert.equal(db.prepare("SELECT COUNT(*) n FROM quest_offers").get().n,1);
-  assert.deepEqual(context().avoid,["Try a new skill."]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM quest_offers").get().n,2);
+  const first=JSON.parse(q.data);
+  assert.equal(first.objective,objectives[first.dimension][first.category]);
+  assert.deepEqual(context().avoid,[first.objective]);
+  assert.notEqual(context().objective,first.objective);
 });
 
 test("no AI call when on track, skips do not trigger a second attempt",async t=>{
@@ -107,6 +111,7 @@ test("no AI call when on track, skips do not trigger a second attempt",async t=>
 });
 
 test("preview requires login and same origin, escapes text and creates no quest records",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-28T14:00Z")});
   const {env,db}=fixture(t);
   Object.assign(env,{GOOGLE_CLIENT_ID:"test",GOOGLE_CLIENT_SECRET:"test",ALLOWED_EMAIL:"test@example.org",SESSION_SECRET:"test"});
   const request=origin=>new Request(BASE_URL+"/profile/quest-preview",{method:"POST",headers:{Origin:origin}});
@@ -116,4 +121,33 @@ test("preview requires login and same origin, escapes text and creates no quest 
   assert.match(html,/&lt;script&gt;/);
   assert.doesNotMatch(html,/<script>/);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'quest_%'").get().n,0);
+});
+
+test("each eligible category has a distinct objective defined before personalization",()=>{
+  const values=[];
+  for (const d of DIMENSIONS) {
+    const categories=LWL_CATEGORIES[d].filter(c=>c!=="rehabilitation");
+    assert.deepEqual(Object.keys(objectives[d]).sort(),categories.sort());
+    for (const c of categories) values.push(objectives[d][c]);
+  }
+  assert.equal(new Set(values).size,values.length);
+});
+
+test("after the observation week preview follows a real gap and ignores AI changes to what counts",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2027-12-20T14:00Z")});
+  const {env,db,context,api,idea}=fixture(t);
+  for(const event of full) db.prepare("INSERT INTO lwl_events VALUES(1,'2027-12-12',?,?,NULL,?,?,'0.2')")
+    .run(event.dimension,event.category,event.engagement_awarded,event.highlight_points);
+  await previewQuest(env,s=>s,"");
+  assert.equal(api.mock.callCount(),0);
+  db.exec("UPDATE lwl_events SET category='reading' WHERE dimension='Learn'");
+  idea.objective="Buy a specific album.";
+  const html=await previewQuest(env,s=>s,"");
+  const {target,objective}=context();
+  assert.equal(target.dimension,"Learn");
+  assert.equal(target.component,"variety");
+  assert.notEqual(target.category,"reading");
+  assert.equal(objective,objectives.Learn[target.category]);
+  assert.ok(html.includes(objective));
+  assert.ok(!html.includes(idea.objective));
 });
