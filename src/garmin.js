@@ -4,15 +4,15 @@ export async function checkGarmin(method, secret, page) {
   const show = message => page(`<section class="card"><h2>Garmin Connect</h2>
     <p>${message}</p><p>No workouts are imported by this check.</p>
     <form method="post" action="/profile/garmin">
-      <button type="submit">Test connection</button>
+      <button type="submit">Preview recent workouts</button>
     </form></section>`);
   if (!secret?.trim()) return show("Add GARMIN_API_KEY as a Worker secret first.");
-  if (method !== "POST") return show("Ready to check your personal API key.");
+  if (method !== "POST") return show("Check access and preview up to three recent activities.");
   const key = secret.trim().replace(/^ApiKey +/i,"");
   if (/[^!-~]/.test(key)) return show("The saved key contains spaces, line breaks or non-standard characters. Check the copied value.");
   let stage = "contacting Garmin";
   const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(),12000);
+  const timer = setTimeout(()=>controller.abort(),20000);
   try {
     const response = await fetch(endpoint,{
       method:"POST", redirect:"manual", signal:controller.signal,
@@ -34,14 +34,38 @@ export async function checkGarmin(method, secret, page) {
       data = body;
     }
     const token = typeof data==="string" ? data : data?.access_token ?? data?.accessToken;
-    return show(typeof token==="string" && token.trim() && (typeof data!=="string" || /^[a-zA-Z0-9._~+/-]{24,}=*$/.test(token))
-      ? (typeof data==="string" ? "Garmin returned a token-like string. Workout access still needs verification." : "Connection verified. Garmin issued an access token.")
-      : "Garmin responded but the access token format was unexpected.");
+    if (typeof token!=="string" || !/^[a-zA-Z0-9._~+/-]+=*$/.test(token.trim()))
+      return show("Garmin responded but the access token format was unexpected.");
+    stage = "requesting recent workouts";
+    const list = await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0&limit=3",{
+      method:"GET",redirect:"manual",signal:controller.signal,
+      headers:{Authorization:"Bearer "+token.trim(),Accept:"application/json"}
+    });
+    if (!list.ok) return show("Workout request returned HTTP "+list.status+". Access unconfirmed.");
+    stage = "reading recent workouts";
+    const activities = await list.json().catch(()=>null);
+    if (!Array.isArray(activities)) return show("Unexpected workout list format. Access unconfirmed.");
+    if (!activities.length) return show("Workout access verified. Garmin returned no activities.");
+    if (!activities.every(item=>item?.activityId!=null || item?.activityType?.typeKey))
+      return show("Unexpected workout fields. Access unconfirmed.");
+    return show("Workout access verified.</p><p>"+activities.slice(0,3).map(summary).join("</p><p>"));
   } catch {
     return show(controller.signal.aborted
-      ? "Timed out after 12 seconds while "+stage+"."
+      ? "Timed out after 20 seconds while "+stage+"."
       : "Network request failed while "+stage+".");
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Only display basic stats. Omit names, routes, notes and heart rate.
+function summary(item) {
+  const type = item.activityType?.typeKey;
+  const label = typeof type==="string" && /^[a-zA-Z_ -]{1,60}$/.test(type)
+    ? type.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()) : "Activity";
+  const date = String(item.startTimeLocal ?? "").match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+  return [date,label,
+    Number.isFinite(item.distance) && item.distance>0 && (item.distance/1000).toFixed(2)+" km",
+    Number.isFinite(item.duration) && item.duration>0 && Math.round(item.duration/60)+" min"
+  ].filter(Boolean).join(" · ");
 }
