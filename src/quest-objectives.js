@@ -47,7 +47,7 @@ export const objectives = {
   },
   Explore: {
     local_discovery: "Explore a nearby place you usually pass by or haven’t visited.",
-    nature: "Explore a natural setting or feature you’ve never examined closely.",
+    nature: "Spend time exploring a natural place, even one you’ve visited before.",
     travel: "Make a trip to a destination you haven’t explored.",
     new_activity: "Try an activity for the first time.",
     historical_discovery: "Investigate the history of a place or object you encounter.",

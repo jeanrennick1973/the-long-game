@@ -165,3 +165,23 @@ test("quest previews request plain language and secular discovery and skip long 
   idea.invitation="Word ".repeat(41);
   assert.match(await previewQuest(env,s=>s,""),/No suitable suggestion/);
 });
+
+test("a nature walk stands alone and optional extras stay outside completion",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-28T14:00Z")});
+  const {env,idea}=fixture(t);
+  // Explore, specific, modest, nature.
+  const draws=[0.65,0,0,0.2];
+  t.mock.method(Math,"random",()=>draws.shift()??0);
+  idea.invitation="Walk the boardwalk at Mer Bleue Bog.";
+  idea.optionalExtra="Invent a <nickname> for the bog.";
+  const html=await previewQuest(env,s=>s,"");
+  assert.match(html,/Explore · nature/);
+  assert.ok(html.includes(idea.invitation));
+  assert.ok(html.includes("What counts</em><br>"+objectives.Explore.nature+"</p>"));
+  assert.match(html,/<details><summary>Optional side quest<\/summary><p>Invent a &lt;nickname&gt;/);
+  assert.doesNotMatch(objectives.Explore.nature,/never|identify|track|count/i);
+  idea.optionalExtra="Word ".repeat(16);
+  const simple=await previewQuest(env,s=>s,"");
+  assert.doesNotMatch(simple,/Optional side quest/);
+  assert.ok(simple.includes(idea.invitation));
+});

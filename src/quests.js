@@ -88,8 +88,16 @@ words. Use one or two short sentences, at most 40 words total. Start with a clea
 someone could understand on first reading. A second sentence can add a dry aside.
 Use everyday English. Explain unfamiliar activities in plain words. Avoid technical terms,
 academic language, elaborate metaphors, military jargon, guilt, scores and commentary on deficits.
+Give one self-contained activity. The outing itself can be the whole quest. Never
+attach a second assignment, a quota, specialist knowledge or proof of completion.
+For nature, a walk on a boardwalk is enough. No tracking, counting or identifying wildlife.
+Suggest a real local place when confident it exists and fits the circumstances. Otherwise
+suggest a type of place. Do not claim a location is open or accessible today.
+Usually omit optionalExtra. Occasionally use that separate field for one playful,
+beginner-friendly idea in 15 words or fewer. It must never affect completion. No
+equipment, research, counts, tests or dependence on a lucky sighting, even in extras.
 Let the adventure be bold even when the language is simple.
-For tone only: "Go to a community dance and learn one group dance. Nobody needs to know
+For tone only: "Join in a dance at a community dance night. Nobody needs to know
 which foot you were meant to start with." Invent your own examples.
 Keep cultural discovery secular. Consider everyday traditions, games, food, dance, crafts
 and celebrations. Never suggest attending or observing another religious tradition's
@@ -113,7 +121,7 @@ async function writeQuest(env,context) {
       contents:[{role:"user",parts:[{text:JSON.stringify(context)}]}],
       generationConfig:{temperature:0.85,responseMimeType:"application/json",responseSchema:{
         type:"OBJECT",properties:{skip:{type:"BOOLEAN"},title:{type:"STRING"},
-          invitation:{type:"STRING"}},
+          invitation:{type:"STRING"},optionalExtra:{type:"STRING"}},
         required:["skip","title","invitation"]
       }}
     })
@@ -131,6 +139,11 @@ async function writeQuest(env,context) {
   }
   // A long invitation is a poor fit for the mobile card. Skip the suggestion.
   if (output.invitation.split(/\s+/).length>40) return null;
+  const extra=typeof result.optionalExtra==="string" ? result.optionalExtra.trim() : "";
+  if (extra && extra.length<=120 && extra.split(/\s+/).length<=15 &&
+      output.invitation.split(/\s+/).length+extra.split(/\s+/).length<=40) {
+    output.optionalExtra=extra;
+  }
   const normalize=s=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
   if (context.avoid.some(o=>normalize(o)===normalize(output.objective))) return null;
   return output;
@@ -213,7 +226,9 @@ export async function previewQuest(env,page,nav) {
     if (!q) return page(nav+"<p>No suitable suggestion this time.</p>"+back);
     return page(nav+`<section class="panel"><small>${date<"2027-01-08"?"Sample":"LWL preview"} · ${q.dimension} · ${q.category.replaceAll("_"," ")}</small>
       <h2>${escape(q.title)}</h2><p>${escape(q.invitation)}</p>
-      <p><em>What counts</em><br>${escape(q.objective)}</p></section>
+      <p><em>What counts</em><br>${escape(q.objective)}</p>
+      ${q.optionalExtra ? `<details><summary>Optional side quest</summary><p>${escape(q.optionalExtra)}</p></details>` : ""}
+      </section>
       <p>${date<"2027-01-08"?"Random category until January 8, 2027.":"Based on this year’s "+q.component+" score."} This preview is not saved.</p>
       <form method="post" action="/profile/quest-preview"><button type="submit">Preview another</button></form>`+back);
   } catch {
