@@ -4,7 +4,7 @@ export async function checkGarmin(method, secret, page) {
   const show = message => page(`<section class="card"><h2>Garmin Connect</h2>
     <p>${message}</p><p>No workouts are imported by this check.</p>
     <form method="post" action="/profile/garmin">
-      <button type="submit">Preview recent workouts</button>
+      <button type="submit">Preview recent workouts with details</button>
     </form></section>`);
   if (!secret?.trim()) return show("Add GARMIN_API_KEY as a Worker secret first.");
   if (method !== "POST") return show("Check access and preview up to three recent activities.");
@@ -48,7 +48,9 @@ export async function checkGarmin(method, secret, page) {
     if (!activities.length) return show("Workout access verified. Garmin returned no activities.");
     if (!activities.every(item=>item?.activityId!=null || item?.activityType?.typeKey))
       return show("Unexpected workout fields. Access unconfirmed.");
-    return show("Workout access verified.</p><p>"+activities.slice(0,3).map(summary).join("</p><p>"));
+    const previews = await Promise.all(activities.slice(0,3).map(item =>
+      preview(item,token.trim(),controller.signal)));
+    return show("Workout access verified.</p>"+previews.join("")+"<p>Read-only preview");
   } catch {
     return show(controller.signal.aborted
       ? "Timed out after 20 seconds while "+stage+"."
@@ -58,7 +60,7 @@ export async function checkGarmin(method, secret, page) {
   }
 }
 
-// Only display basic stats. Omit names, routes, notes and heart rate.
+// Omit names, routes, notes and identifiers.
 function summary(item) {
   const type = item.activityType?.typeKey;
   const label = typeof type==="string" && /^[a-zA-Z_ -]{1,60}$/.test(type)
@@ -68,4 +70,90 @@ function summary(item) {
     Number.isFinite(item.distance) && item.distance>0 && (item.distance/1000).toFixed(2)+" km",
     Number.isFinite(item.duration) && item.duration>0 && Math.round(item.duration/60)+" min"
   ].filter(Boolean).join(" · ");
+}
+
+async function preview(item,token,signal) {
+  const id = String(item.activityId);
+  let detail = {};
+  let status = "Summary only";
+  if (/^\d+$/.test(id)) {
+    try {
+      const response = await fetch("https://personal.connectapi.garmin.com/activity-service/activity/"+id,{
+        method:"GET",redirect:"manual",signal,
+        headers:{Authorization:"Bearer "+token,Accept:"application/json"}
+      });
+      if (response.ok) {
+        const value = await response.json();
+        if (value && typeof value==="object" && !Array.isArray(value) &&
+            (value.activityId==null || String(value.activityId)===id)) {
+          detail = value;
+          status = "";
+        }
+      } else status += " · HTTP "+response.status;
+    } catch { /* The list is still usable when details time out. */ }
+  }
+  const stats = {...item,...detail,...detail.summaryDTO};
+  const rows = metrics(stats,item.activityType?.typeKey);
+  const groups = [
+    ["Laps",stats.lapDTOs],["Laps",stats.laps],["Splits",stats.splits],
+    ["Split summaries",stats.splitSummaries]
+  ];
+  const group = groups.find(([,values])=>Array.isArray(values) && values.length);
+  let splits = "<p>No lap or split data in this response.</p>";
+  if (group) {
+    const [name,values] = group;
+    const parts = values.map((part,i)=>{
+      if (!part || typeof part!=="object") return "";
+      const kind = typeof part.splitType==="string" && /^[A-Z_ ]{1,60}$/.test(part.splitType)
+        ? part.splitType.toLowerCase().replaceAll("_"," ") : String(i+1);
+      const fields = metrics({...part,...part.summaryDTO},item.activityType?.typeKey,true);
+      return fields.length ? "<p>"+kind+" · "+fields.join(" · ")+"</p>" : "";
+    }).join("");
+    splits = "<details><summary>"+name+" ("+values.length+")</summary>"+
+      (parts || "<p>No recognized split metrics.</p>")+"</details>";
+  }
+  return "<details><summary>"+summary(item)+"</summary>"+
+    (status ? "<p>"+status+"</p>" : "")+
+    (rows.length ? "<p>"+rows.join("<br>")+"</p>" : "<p>No additional metrics available.</p>")+
+    splits+"</details>";
+}
+
+function clock(seconds) {
+  const total = Math.round(seconds);
+  return Math.floor(total/60)+":"+String(total%60).padStart(2,"0");
+}
+
+function metrics(s,type,split=false) {
+  const rows=[];
+  const add=(label,value,unit="")=>{
+    if (Number.isFinite(value)) rows.push(label+" "+Number(value.toFixed(2))+unit);
+  };
+  const distance=s.distance ?? s.totalDistance;
+  const duration=s.duration ?? s.totalDuration ?? s.totalTimerTime;
+  if (split) add("Distance",distance," m");
+  if (Number.isFinite(duration) && duration>0) {
+    rows.push("Time (min:sec) "+clock(duration));
+    if (Number.isFinite(distance) && distance>0 && /run|walk|hik/i.test(type))
+      rows.push("Pace "+clock(duration*1000/distance)+"/km");
+  }
+  add("Avg HR",s.averageHR ?? s.averageHeartRate," bpm");
+  add("Max HR",s.maxHR ?? s.maxHeartRate," bpm");
+  add("Avg power",s.avgPower ?? s.averagePower," W");
+  if (split) return rows;
+  add("Ascent",s.elevationGain ?? s.totalAscent," m");
+  add("Descent",s.elevationLoss ?? s.totalDescent," m");
+  add("Avg run cadence",s.averageRunningCadenceInStepsPerMinute ?? s.averageRunCadence," spm");
+  add("Avg cycling cadence",s.averageBikingCadenceInRevPerMinute ?? s.averageBikeCadence," rpm");
+  add("Max power",s.maxPower," W");
+  add("Normalized power",s.normPower ?? s.normalizedPower," W");
+  add("Aerobic effect",s.aerobicTrainingEffect ?? s.trainingEffect);
+  add("Anaerobic effect",s.anaerobicTrainingEffect);
+  add("Training load",s.activityTrainingLoad ?? s.trainingLoad);
+  add("VO₂ max estimate",s.vO2MaxValue ?? s.vo2MaxValue ?? s.vo2Max);
+  add("Ground contact",s.avgGroundContactTime," ms");
+  add("Vertical oscillation",s.avgVerticalOscillation," cm");
+  add("Vertical ratio",s.avgVerticalRatio,"%");
+  add("Steps",s.steps);
+  add("Energy",s.calories," kcal");
+  return rows;
 }

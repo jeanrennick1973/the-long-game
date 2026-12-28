@@ -56,3 +56,24 @@ test("preview uses bearer token and limits displayed data",async t=>{
   status=403;
   assert.match(await run(),/Workout request returned HTTP 403/);
 });
+
+test("details show measured values, safe splits and partial results without leaking metadata",async t=>{
+  const api=t.mock.method(globalThis,"fetch",async (url,o)=>{
+    if(o.method==="POST") return Response.json({access_token:"private-token"});
+    if(url.includes("activitylist")) return Response.json([
+      {activityId:12,distance:3600,duration:1740,activityType:{typeKey:"running"}},
+      {activityId:13,averageHR:123},{activityId:"../bad"}]);
+    if(url.endsWith("/13")) return new Response("",{status:503});
+    return Response.json({activityId:12,locationName:"private",summaryDTO:{
+      averageHR:150,maxHR:180,anaerobicTrainingEffect:0,activityTrainingLoad:77,
+      laps:[{distance:1000,duration:360,splitType:"<private>"}]}});
+  });
+  const html=await checkGarmin("POST","key",s=>s);
+  assert.equal(api.mock.callCount(),4);
+  const [url,opts]=api.mock.calls[2].arguments;
+  assert.equal(url,"https://personal.connectapi.garmin.com/activity-service/activity/12");
+  assert.equal(opts.headers.Authorization,"Bearer private-token");
+  assert.equal(opts.redirect,"manual");
+  for(const s of ["Pace 8:03/km","Avg HR 150","Max HR 180","Anaerobic effect 0","Training load 77","Laps (1)","Pace 6:00/km","HTTP 503","Avg HR 123"]) assert.ok(html.includes(s),s);
+  assert.doesNotMatch(html,/private|bad/);
+});
