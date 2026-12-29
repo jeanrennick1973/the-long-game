@@ -1,5 +1,5 @@
 import { homeWorkouts, overnight } from "./workouts.js";
-import { checkGarmin } from "./garmin.js";
+import { checkGarmin, historyCheck } from "./garmin.js";
 import { questCheck } from "./quest-check.js";
 import { previewQuest, activeQuests, questBoard, offerIfDue, QUEST_CSS } from "./quests.js";
 import { PROFILE_CSS, profilePage, reviewProfile } from "./profile.js";
@@ -295,6 +295,10 @@ export default {
 
       if (url.pathname === "/workouts" && request.method === "POST") {
         return await homeWorkouts(env);
+      }
+
+      if (url.pathname === "/profile/garmin/history" && ["GET","POST"].includes(request.method)) {
+        return await historyCheck(request,env.GARMIN_API_KEY,page);
       }
 
       if (url.pathname === "/profile/garmin" && ["GET","POST"].includes(request.method)) {

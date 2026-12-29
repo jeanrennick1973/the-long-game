@@ -15,7 +15,7 @@ export function dailyGarmin(secret,date) {
   return fetchGarmin(secret,()=>null,date);
 }
 
-async function fetchGarmin(secret,show,date) {
+async function fetchGarmin(secret,show,date,history) {
   const key = secret.trim().replace(/^ApiKey +/i,"");
   if (/[^!-~]/.test(key)) return show("The saved key contains spaces, line breaks or non-standard characters. Check the copied value.");
   let stage = "contacting Garmin";
@@ -44,6 +44,7 @@ async function fetchGarmin(secret,show,date) {
     const token = typeof data==="string" ? data : data?.access_token ?? data?.accessToken;
     if (typeof token!=="string" || !/^[a-zA-Z0-9._~+/-]+=*$/.test(token.trim()))
       return show("Garmin responded but the access token format was unexpected.");
+    if (history) return await history(token.trim(),controller.signal);
     const query = date ? "start=0&limit=30&startDate="+date+"&endDate="+date : "start=0&limit=3";
     stage = "requesting recent workouts";
     const list = await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?"+query,{
@@ -227,4 +228,49 @@ function metrics(s,type,split=false) {
   add("Steps",s.steps);
   add("Energy",s.calories," kcal");
   return rows;
+}
+
+// Separate from daily imports. No database binding, profile or journal access.
+export async function historyCheck(request,secret,page) {
+  if (request.method==="GET") return page(`
+    <section class="activity-panel">
+      <h2>Garmin history</h2>
+      <p>Check available workouts through December 31, 2026. Nothing is saved or awarded.</p>
+      <button id="scan" type="button">Check history</button>
+      <p id="progress" role="status"></p>
+      <div id="coverage"></div>
+    </section>
+    <script src="/history.js" defer></script>`);
+  const json=data=>Response.json(data,{headers:{"Cache-Control":"no-store"}});
+  const offset=Number(new URL(request.url).searchParams.get("start"));
+  if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) return json({error:"Invalid position."});
+  if (!secret?.trim()) return json({error:"Garmin key unavailable."});
+  return fetchGarmin(secret,error=>json({error}),null,async(token,signal)=>{
+    const rows=[];
+    let next=offset;
+    for(let i=0;i<5;i++){
+      const response=await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start="+next+"&limit=100",{
+        headers:{Authorization:"Bearer "+token,Accept:"application/json"},signal,redirect:"manual"
+      });
+      if (!response.ok) return json({rows,next,error:"Garmin returned HTTP "+response.status+"."});
+      const items=await response.json();
+      if (!Array.isArray(items)) return json({rows,next,error:"Unexpected activity list."});
+      if (!items.length) return json({rows,next:null});
+      for (const item of items) {
+        const date=String(item?.startTimeLocal ?? "").slice(0,10);
+        const id=String(item?.activityId);
+        if (!/^\d+$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+          return json({rows,next,error:"Missing activity ID or date."});
+        const type=String(item.activityType?.typeKey ?? "").toLowerCase();
+        const treadmill=type.includes("treadmill");
+        const run=treadmill || /(^|_)running($|_)/.test(type);
+        rows.push({id,date,run,treadmill,
+          timed:run && Number.isFinite(item.elapsedDuration) && item.elapsedDuration>0 &&
+            Number.isFinite(item.distance) && item.distance>0,
+          best:run && Object.keys(item).some(k=>/^best(?:Time|Effort)/i.test(k) && Number.isFinite(item[k]) && item[k]>0)});
+      }
+      next+=items.length;
+    }
+    return json({rows,next});
+  });
 }

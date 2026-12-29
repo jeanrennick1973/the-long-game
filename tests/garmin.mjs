@@ -93,3 +93,45 @@ test("each workout keeps its own overlapping summaries alongside ordered laps",a
   assert.match(html,/Walking.*<summary>Activity<\/summary>.*Rest.*0:45/s);
   assert.doesNotMatch(html,/RWD_|INTERVAL_/);
 });
+
+import {historyCheck} from "../src/garmin.js";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+test("history checks short pages until empty without exposing raw activity details",async t=>{
+  const url="https://example.test/profile/garmin/history";
+  const api=t.mock.method(globalThis,"fetch",async (target,o)=>{
+    if(o.method==="POST") return new Response("aaaaaaaaaa.bbbbbbbbbb.cccccccccc");
+    const start=Number(new URL(target).searchParams.get("start"));
+    return Response.json(start>1?[]:[{activityId:start+1,startTimeLocal:"202"+(5-start)+"-02-08 08:15:00",
+      activityType:{typeKey:start?"treadmill_running":"running"},distance:21100,elapsedDuration:8040,
+      activityName:"private",latitude:45,bestTime5K:1500}]);
+  });
+  const get=await historyCheck(new Request(url),"secret",s=>s);
+  assert.match(get,/Check history/);
+  assert.equal(api.mock.callCount(),0);
+  const post=async suffix=>(await historyCheck(new Request(url+suffix,{method:"POST"}),"secret")).json();
+  assert.ok((await post("?start=-1")).error);
+  const page=await post("?start=0");
+  assert.equal(page.next,null);
+  assert.equal(page.rows.length,2);
+  assert.equal(page.rows[1].treadmill,true);
+  assert.ok(page.rows.every(r=>r.timed && r.best));
+  assert.doesNotMatch(JSON.stringify(page),/latitude|private|secret|aaaa|08:15/);
+  api.mock.mockImplementation(async (_,o)=>o.method==="POST"?Response.json({access_token:"test"}):new Response("",{status:429}));
+  assert.deepEqual(await post("?start=75"),{rows:[],next:75,error:"Garmin returned HTTP 429."});
+});
+
+test("coverage screen deduplicates, filters 2027 and flags repeated pages",async()=>{
+  const elements={scan:{addEventListener(_,fn){this.run=fn}},progress:{},coverage:{replaceChildren(){this.lines=[]},append(p){this.lines.push(p.textContent)}}};
+  const document={getElementById:id=>elements[id],createElement:()=>({})};
+  const row={date:"2024-02-01",id:"1",run:true,timed:true};
+  let calls=0;
+  runInNewContext(readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8"),{
+    document,setTimeout:fn=>fn(),fetch:async()=>Response.json({rows:[row,row,{...row,date:"2027-01-02",id:"2"}],next:++calls*3})
+  });
+  await elements.scan.run();
+  assert.equal(calls,2);
+  assert.match(elements.progress.textContent,/repeated/);
+  assert.match(elements.coverage.lines.join(" "),/2024 · 1 workouts · 1 runs/);
+  assert.doesNotMatch(elements.coverage.lines.join(" "),/2027/);
+});
