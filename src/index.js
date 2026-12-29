@@ -1,3 +1,4 @@
+import { assessTraining } from "./training.js";
 import { homeWorkouts, overnight } from "./workouts.js";
 import { checkGarmin, historyCheck } from "./garmin.js";
 import { questCheck } from "./quest-check.js";
@@ -257,6 +258,7 @@ export default {
       await runSchedule(env, driveAccessToken, now);
     } finally {
       await overnight(env,now,submitActivity).catch(()=>console.warn("Garmin sync deferred."));
+      await assessTraining(env,now).catch(()=>console.warn("Monthly training assessment deferred."));
       await reviewProfile(env, now).catch(() => console.warn("Profile review deferred."));
       await offerIfDue(env, now).catch(() => console.warn("Quest generation deferred."));
     }

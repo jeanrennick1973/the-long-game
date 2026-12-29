@@ -1,3 +1,4 @@
+import {trendLines as compare} from "../static-icons/training.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkGarmin } from "../src/garmin.js";
@@ -137,8 +138,6 @@ test("coverage screen deduplicates, filters 2027 and flags repeated pages",async
 });
 
 test("running trends compare separate surfaces and dates only at similar effort",()=>{
-  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
-  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
   const row=(date,pace,hr=140,seconds=1800,treadmill=false)=>({date,treadmill,effort:{pace,hr,seconds}});
   const rows=[];
   for(let i=1;i<=4;i++) rows.push(row("2026-08-0"+i,480),row("2026-12-0"+i,460));
@@ -166,8 +165,6 @@ test("Garmin uses cycling watts, rowing 500 m and swim 100 m without mixing equi
     Response.json(new URL(url).searchParams.get("start")==="0"?items:[]));
   const {rows}=await (await historyCheck(new Request("https://example.test/",{method:"POST"}),"test")).json();
   assert.equal(rows.at(-1).effort,undefined);
-  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
-  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
   const text=compare(rows.filter(r=>r.sport),"2026-12-28").join(" ");
   for(const str of ["15 W higher","25 sec/500 m faster","20 sec/100 m faster","Outdoor cycling · 0 of 4"]) assert.ok(text.includes(str),text);
 });
@@ -191,8 +188,6 @@ test("outdoor speed uses similar distances without HR or power and Concept2 acce
   assert.deepEqual(rows[1].effort,{km:10.5,kph:28});
   assert.equal(rows.at(-2).effort.pace,150);
   assert.equal(rows.at(-1).effort,undefined);
-  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
-  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
   const text=compare(rows,"2026-12-28").join(" ");
   assert.match(text,/Outdoor cycling · 4 pairs.*8.0 km\/h faster/);
   assert.match(text,/Concept2 rowing/);

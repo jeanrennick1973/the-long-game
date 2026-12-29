@@ -200,9 +200,26 @@ export async function getChronicle(env) {
     }
   }
 
+  const tables=await env.DB.prepare("SELECT name FROM sqlite_master WHERE name='training_reviews'").all();
+  if(tables.results.some(r=>r.name==="training_reviews")){
+    const reviews=await env.DB.prepare("SELECT review_date,awards FROM training_reviews WHERE awards!='[]'").all();
+    for(const {review_date:date,awards} of reviews.results){
+      const key=date.slice(0,7);
+      if(!months.has(key)) months.set(key,{label:formatMonth(date),entries:[]});
+      for(const award of JSON.parse(awards)){
+        const comparison=award.measure==="speed"?"over similar distances":"at comparable heart rates";
+        months.get(key).entries.push({
+          date,title:award.label+" · Sustained improvement",
+          narrative:"Across "+award.count+" matched pairs, "+award.measure+" improved in "+award.improved+
+            ". The median improvement was "+award.percent+"% "+comparison+".",
+          dimensions:[],distinctions:[{type:"milestone",symbol:"✦",label:"Vitality · +"+award.units*5+"% Development"}]
+        });
+      }
+    }
+  }
   return {
-    months: Array.from(months.values()).reverse().map(month => ({
-      ...month, entries: month.entries.reverse()
+    months: Array.from(months.keys()).sort().reverse().map(key=>months.get(key)).map(month => ({
+      ...month, entries: month.entries.reverse().sort((a,b)=>b.date.localeCompare(a.date))
     }))
   };
 }
@@ -385,3 +402,4 @@ export const CHRONICLE_CSS = `
     padding: 32px 0;
   }
 `;
+

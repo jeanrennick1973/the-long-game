@@ -433,3 +433,96 @@ test("skip all needs no prose and leaves no entry or overnight reward",async t=>
   assert.equal((await available(env,day())).workouts.length,0);
   assert.equal(get("SELECT count(*) n FROM activity_log").n,0);
 });
+
+import { assessTraining } from "../src/training.js";
+import { trendLines } from "../static-icons/training.js";
+
+function monthlyFixture(t) {
+  const f=fixture(t);
+  f.env.GARMIN_API_KEY="fixture";
+  f.db.exec(`UPDATE attributes SET name='Vitality',xp=2000,banked_development=19;
+    CREATE TRIGGER guard BEFORE UPDATE ON attributes WHEN NEW.revision != OLD.revision + 1
+    BEGIN SELECT RAISE(ABORT,'revision'); END;`);
+  const items=[];
+  for(const [type,hr] of [["running",140],["indoor_cycling",120]]){
+    for(let i=1;i<=4;i++) for(const current of [false,true]){
+      items.push({activityId:items.length+1,startTimeLocal:(current?"2027-01-0":"2026-09-0")+i,
+        activityType:{typeKey:type},averageHR:hr,elapsedDuration:current?1710:1800,
+        distance:4000,avgPower:current?110:100});
+    }
+  }
+  let fail=false;
+  const api=t.mock.method(globalThis,"fetch",async(url,opts)=>{
+    if(opts.method==="POST") return Response.json({access_token:"test"});
+    if(!url.includes("activitylist")) throw Error("Unexpected API");
+    if(new URL(url).searchParams.get("start")==="0") return Response.json(items);
+    return fail ? new Response("",{status:429}) : Response.json([]);
+  });
+  return {...f,api,items,run:(date="2027-02-01T05:05Z")=>assessTraining(f.env,new Date(date)),
+    failure:value=>{fail=value}};
+}
+
+test("Toronto monthly award runs once with normal level conversion and Chronicle only",async t=>{
+  const {api,run,get,env}=monthlyFixture(t);
+  await run("2027-02-01T04:59Z");
+  assert.equal(api.mock.callCount(),0);
+  await run();
+  await run("2027-02-02T07:05Z");
+  assert.equal(api.mock.callCount(),3);
+  assert.match(api.mock.calls[1].arguments[0],/startDate=2026-08-05&endDate=2027-01-31/);
+  const v=get("SELECT * FROM attributes");
+  assert.deepEqual([v.level,v.xp,v.banked_development,v.revision],[8,0,5,1]);
+  for(const table of ["activity_log","reward_log","lwl_events"])
+    assert.equal(get("SELECT count(*) n FROM "+table).n,0);
+  const html=renderChronicle(await getChronicle(env));
+  assert.match(html,/Outdoor running · Sustained improvement/);
+  assert.match(html,/Indoor cycling · Sustained improvement/);
+  assert.match(html,/\+5% Development/);
+  assert.match(html,/\+25% Development/);
+});
+
+test("partial history and write failures retry safely, simultaneous schedules cannot double-credit",async t=>{
+  const {run,db,get,failure}=monthlyFixture(t);
+  failure(true);
+  await assert.rejects(run());
+  failure(false);
+  db.exec("CREATE TRIGGER fail BEFORE UPDATE ON attributes BEGIN SELECT RAISE(ABORT,'forced'); END");
+  await assert.rejects(run());
+  assert.equal(get("SELECT count(*) n FROM training_reviews").n,0);
+  db.exec("DROP TRIGGER fail");
+  await Promise.allSettled([run(),run()]);
+  assert.equal(get("SELECT count(*) n FROM training_reviews").n,1);
+  assert.equal(get("SELECT revision FROM attributes").revision,1);
+});
+
+test("cooldown is per environment, ends on day 90 and ignored workouts cannot qualify",async t=>{
+  const {run,db,get}=monthlyFixture(t);
+  db.exec(`CREATE TABLE training_reviews(review_date TEXT PRIMARY KEY,awards TEXT);
+    INSERT INTO training_reviews VALUES('2026-11-04','[{"sport":"road"}]'),('2026-11-03','[{"sport":"indoorBike"}]')`);
+  await run();
+  const result=JSON.parse(get("SELECT awards FROM training_reviews WHERE review_date='2027-02-01'").awards);
+  assert.deepEqual(result.map(a=>a.sport),["indoorBike"]);
+  db.exec(`DELETE FROM training_reviews;
+    CREATE TABLE garmin_choices(id TEXT,included INTEGER);
+    INSERT INTO garmin_choices VALUES ('2',0),('10',0)`);
+  await run();
+  assert.equal(get("SELECT awards FROM training_reviews").awards,"[]");
+});
+
+test("paired percentage boundaries, consistency and current-month evidence",()=>{
+  function units(values,month="01"){
+    const rows=values.flatMap((n,i)=>[
+      {sport:"indoorBike",date:"2026-09-0"+(i+1),effort:{seconds:900,hr:110,watts:100}},
+      {sport:"indoorBike",date:(month==="01"?"2027-":"2026-")+month+"-0"+(i+1),effort:{seconds:900,hr:110,watts:100+n}}
+    ]);
+    const awards=[];
+    trendLines(rows,"2027-01-31",awards);
+    return awards[0]?.units ?? 0;
+  }
+  assert.equal(units([3,3,3,0]),1);
+  assert.equal(units([2,2,2,2]),0);
+  assert.equal(units([8,8,8,8,-1]),5);
+  assert.equal(units([8,8,8,0]),0);
+  assert.equal(units([10,10,10,10],"12"),0);
+  assert.equal(units([-5,-5,-5,-5]),0);
+});

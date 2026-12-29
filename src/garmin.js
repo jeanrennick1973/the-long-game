@@ -241,16 +241,20 @@ export async function historyCheck(request,secret,page) {
       <div id="trends"></div>
       <div id="coverage"></div>
     </section>
-    <script src="/history.js?v=4" defer></script>`);
+    <script src="/history.js?v=5" defer></script>`);
   const json=data=>Response.json(data,{headers:{"Cache-Control":"no-store"}});
   const offset=Number(new URL(request.url).searchParams.get("start"));
   if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) return json({error:"Invalid position."});
   if (!secret?.trim()) return json({error:"Garmin key unavailable."});
+  return readHistory(secret,offset,json);
+}
+
+function readHistory(secret,offset,json,range="") {
   return fetchGarmin(secret,error=>json({error}),null,async(token,signal)=>{
     const rows=[];
     let next=offset;
     for(let i=0;i<5;i++){
-      const response=await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start="+next+"&limit=100",{
+      const response=await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start="+next+"&limit=100"+range,{
         headers:{Authorization:"Bearer "+token,Accept:"application/json"},signal,redirect:"manual"
       });
       if (!response.ok) return json({rows,next,error:"Garmin returned HTTP "+response.status+"."});
@@ -306,4 +310,23 @@ function trainingEffort(item,sport) {
   if (!Number.isFinite(item.distance) || item.distance<=0) return;
   const metres=["erg","row"].includes(sport)?500:["pool","openWater"].includes(sport)?100:1000;
   return {hr,seconds,pace:seconds*metres/item.distance};
+}
+
+// Only complete scans can trigger awards. A failed page leaves the month retryable.
+export async function trainingHistory(secret,start,end) {
+  const range="&startDate="+start+"&endDate="+end;
+  const seen=new Set(), efforts=[];
+  let offset=0;
+  for(let batch=0;batch<5;batch++){
+    const page=await readHistory(secret,offset,value=>value,range);
+    if(page.error) throw Error("Incomplete Garmin assessment");
+    for(const row of page.rows){
+      if(seen.has(row.id)) throw Error("Unstable Garmin pagination");
+      seen.add(row.id);
+      if(row.effort && row.date>=start && row.date<=end) efforts.push(row);
+    }
+    if(page.next===null) return efforts;
+    offset=page.next;
+  }
+  throw Error("Garmin scan exceeded assessment limit");
 }
