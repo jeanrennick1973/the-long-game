@@ -241,7 +241,7 @@ export async function historyCheck(request,secret,page) {
       <div id="trends"></div>
       <div id="coverage"></div>
     </section>
-    <script src="/history.js?v=3" defer></script>`);
+    <script src="/history.js?v=4" defer></script>`);
   const json=data=>Response.json(data,{headers:{"Cache-Control":"no-store"}});
   const offset=Number(new URL(request.url).searchParams.get("start"));
   if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) return json({error:"Invalid position."});
@@ -290,9 +290,15 @@ const trendSports=new Map([
 function trainingEffort(item,sport) {
   const hr=item.averageHR ?? item.averageHeartRate;
   const seconds=item.elapsedDuration;
-  if (!sport || !Number.isFinite(hr) || hr<=0 || !Number.isFinite(seconds) ||
-      seconds<1200 || (item.duration>0 && item.duration<seconds*0.95)) return;
-  if (["bike","indoorBike","virtualBike"].includes(sport)) {
+  const minimum=["road","treadmill"].includes(sport)?1200:
+    ["bike","indoorBike","virtualBike"].includes(sport)?900:600;
+  if (!sport || !Number.isFinite(seconds) || seconds<minimum) return;
+  if (sport==="bike") {
+    if (!Number.isFinite(item.distance) || item.distance<=0) return;
+    return {km:item.distance/1000,kph:item.distance*3.6/seconds};
+  }
+  if (!Number.isFinite(hr) || hr<=0 || (item.duration>0 && item.duration<seconds*0.95)) return;
+  if (["indoorBike","virtualBike"].includes(sport)) {
     const watts=item.avgPower ?? item.averagePower ?? item.averageWatts;
     if (Number.isFinite(watts) && watts>0) return {hr,seconds,watts};
     return;

@@ -110,26 +110,32 @@ function trendLines(rows,today) {
   }
   const sports=[
     ["road","Outdoor running","km"],["treadmill","Treadmill","km"],
-    ["indoorBike","Indoor cycling","W"],["bike","Outdoor cycling","W"],
-    ["virtualBike","Virtual cycling","W"],["erg","Indoor rowing","500 m"],
+    ["indoorBike","Indoor cycling","W"],["bike","Outdoor cycling","km/h"],
+    ["virtualBike","Virtual cycling","W"],["erg","Concept2 rowing","500 m"],
     ["row","Outdoor rowing","500 m"],["pool","Pool swimming","100 m"],
     ["openWater","Open-water swimming","100 m"]
   ];
   const start=date(179),pivot=date(89);
   for(const [sport,label,unit] of sports){
-    const power=unit==="W";
+    const power=unit==="W", ride=sport==="bike";
     const sessions=rows.filter(r=>(r.sport ?? (r.treadmill?"treadmill":"road"))===sport &&
       r.date>=start && r.date<=today);
     if(!sessions.length && sport!=="road" && sport!=="treadmill") continue;
-    const pool=sessions.filter(r=>r.effort && Number.isFinite(power?r.effort.watts:r.effort.pace));
+    const pool=sessions.filter(r=>r.effort && Number.isFinite(ride?r.effort.kph:power?r.effort.watts:r.effort.pace));
     if(sessions.length && !pool.length){
-      lines.push(label+" · No eligible sessions with heart rate and "+(power?"power.":"distance."));
+      lines.push(label+(ride?" · No qualifying rides with distance and elapsed time.":
+        " · No eligible sessions with heart rate and "+(power?"power.":"distance.")));
       continue;
     }
     const earlier=pool.filter(r=>r.date<pivot);
     const recent=pool.filter(r=>r.date>=pivot);
     const choices=[];
     for(const a of earlier) for(const b of recent){
+      if(ride){
+        const gap=Math.abs(b.effort.km/a.effort.km-1);
+        if(gap<=0.100001) choices.push({a,b,score:gap});
+        continue;
+      }
       const hr=Math.abs(a.effort.hr-b.effort.hr);
       const duration=Math.abs(b.effort.seconds/a.effort.seconds-1);
       if(hr<=3 && duration<=0.200001) choices.push({a,b,score:hr/3+duration/0.2});
@@ -144,6 +150,16 @@ function trendLines(rows,today) {
       lines.push(label+" · "+pairs.length+" of 4 matched pairs needed for a comparison.");
       continue;
     }
+    if(ride){
+      const speeds=pairs.map(([a,b])=>b.kph-a.kph);
+      const typical=i=>median(pairs.map(p=>p[i].km)).toFixed(1)+" km at "+
+        median(pairs.map(p=>p[i].kph)).toFixed(1)+" km/h";
+      const delta=Number(median(speeds).toFixed(1));
+      const change=delta===0?"No median change":Math.abs(delta).toFixed(1)+" km/h "+(delta>0?"faster":"slower");
+      lines.push(label+" · "+pairs.length+" pairs","Period medians · "+typical(0)+" → "+typical(1),
+        "Median within pairs · "+change+". Faster in "+speeds.filter(d=>d>0).length+" of "+pairs.length+" pairs.");
+      continue;
+    }
     const deltas=pairs.map(([a,b])=>power?b.watts-a.watts:a.pace-b.pace);
     const change=Math.round(median(deltas));
     const direction=change===0?"No median change":Math.abs(change)+(power?
@@ -155,7 +171,7 @@ function trendLines(rows,today) {
     lines.push(label+" · "+pairs.length+" pairs","Period medians · "+typical(0)+" → "+typical(1),
       "Median within pairs · "+direction+". "+(power?"Higher power":"Faster")+" in "+consistent+" of "+pairs.length+" pairs.");
   }
-  lines.push("Sessions of at least 20 minutes, matched within 3 bpm and 20% of duration. One session per day per category. Pace includes stops. Conditions, equipment and intervals can affect results.");
+  lines.push("Minimum sessions · Running 20 min, cycling 15 min, rowing and swimming 10 min. Outdoor rides are matched within 10% of distance. Other sessions are matched within 3 bpm and 20% of duration. Pace and outdoor speed include stops.");
   lines.push("Period medians summarize each group separately. The paired change compares each workout with its match first.");
   return lines;
 }

@@ -169,5 +169,31 @@ test("Garmin uses cycling watts, rowing 500 m and swim 100 m without mixing equi
   const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
   const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
   const text=compare(rows.filter(r=>r.sport),"2026-12-28").join(" ");
-  for(const str of ["15 W higher","25 sec/500 m faster","20 sec/100 m faster","Outdoor cycling · No eligible"]) assert.ok(text.includes(str),text);
+  for(const str of ["15 W higher","25 sec/500 m faster","20 sec/100 m faster","Outdoor cycling · 0 of 4"]) assert.ok(text.includes(str),text);
+});
+
+test("outdoor speed uses similar distances without HR or power and Concept2 accepts ten minutes",async t=>{
+  const items=[];
+  function add(type,date,distance,elapsedDuration,extra={}){
+    items.push({activityId:items.length+1,startTimeLocal:date,activityType:{typeKey:type},distance,elapsedDuration,...extra});
+  }
+  for(let i=1;i<=4;i++){
+    add("cycling","2026-08-0"+i,10000,1800);
+    add("road_biking","2026-12-0"+i,10500,1350,{averageHR:170,avgPower:100});
+  }
+  add("cycling","2026-08-05",20000,3600);
+  add("cycling","2026-12-05",23000,3600);
+  add("indoor_rowing","2026-12-01",2000,600,{averageHR:130});
+  add("indoor_cycling","2026-12-02",10000,900,{averageHR:130});
+  t.mock.method(globalThis,"fetch",async(url,o)=>o.method==="POST"?Response.json({access_token:"test"}):
+    Response.json(new URL(url).searchParams.get("start")==="0"?items:[]));
+  const {rows}=await (await historyCheck(new Request("https://example.test/",{method:"POST"}),"test")).json();
+  assert.deepEqual(rows[1].effort,{km:10.5,kph:28});
+  assert.equal(rows.at(-2).effort.pace,150);
+  assert.equal(rows.at(-1).effort,undefined);
+  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
+  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
+  const text=compare(rows,"2026-12-28").join(" ");
+  assert.match(text,/Outdoor cycling · 4 pairs.*8.0 km\/h faster/);
+  assert.match(text,/Concept2 rowing/);
 });
