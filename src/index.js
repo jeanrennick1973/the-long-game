@@ -1,3 +1,4 @@
+import { homeWorkouts, overnight } from "./workouts.js";
 import { checkGarmin } from "./garmin.js";
 import { questCheck } from "./quest-check.js";
 import { previewQuest, activeQuests, questBoard, offerIfDue, QUEST_CSS } from "./quests.js";
@@ -255,6 +256,7 @@ export default {
     try {
       await runSchedule(env, driveAccessToken, now);
     } finally {
+      await overnight(env,now,submitActivity).catch(()=>console.warn("Garmin sync deferred."));
       await reviewProfile(env, now).catch(() => console.warn("Profile review deferred."));
       await offerIfDue(env, now).catch(() => console.warn("Quest generation deferred."));
     }
@@ -289,6 +291,10 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/workouts" && request.method === "POST") {
+        return await homeWorkouts(env);
       }
 
       if (url.pathname === "/profile/garmin" && ["GET","POST"].includes(request.method)) {

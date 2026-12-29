@@ -1,3 +1,4 @@
+import { available, day } from "./workouts.js";
 import { interpretActivity } from "./ai.js";
 import { processRewards } from "./reward-store.js";
 
@@ -8,6 +9,7 @@ export function renderActivityForm() {
 
       <form id="entry-form" method="POST" action="/activity">
         <input type="hidden" name="submission" value="${crypto.randomUUID()}">
+        <div id="workouts" aria-live="polite"></div>
         <textarea
           name="activity"
           placeholder="What did you do today?"
@@ -21,7 +23,7 @@ export function renderActivityForm() {
         </button>
         <p id="entry-status" role="status" aria-live="polite"></p>
       </form>
-      <script src="/entry.js" defer></script>
+      <script src="/entry.js?v=garmin1" defer></script>
     </section>
   `;
 }
@@ -51,18 +53,22 @@ async function previous(request, db, key, input) {
   return confirmed(request,row.id,row.status);
 }
 
-export async function submitActivity(request, env) {
+export async function submitActivity(request, env, scheduledDate) {
   const form = await request.formData();
-  const input = form.get("activity");
+  let input = form.get("activity");
   const key = form.get("submission");
   if (typeof key !== "string" ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(key)) {
     return new Response("Copy your entry, reload Home and try again.", {status:400});
   }
 
+  const seen=[...new Set(form.getAll("seen"))];
+  const selected=new Set(form.getAll("workout"));
+  if (seen.length>30 || seen.some(id=>typeof id!=="string" || !/^\d+$/.test(id)) ||
+      [...selected].some(id=>!seen.includes(id))) return new Response("Invalid selection",{status:400});
   if (
     typeof input !== "string" ||
-    !input.trim() ||
+    (!input.trim() && !seen.length) ||
     input.length > 10000
   ) {
     return new Response("Invalid activity.", {
@@ -70,30 +76,54 @@ export async function submitActivity(request, env) {
     });
   }
 
-  const date = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Toronto",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).formatToParts(new Date());
-
-  const part = type =>
-    date.find(p => p.type === type).value;
-
-  const activityDate =
-    part("year") + "-" +
-    part("month") + "-" +
-    part("day");
-
+  const activityDate=scheduledDate ?? day();
   const db = env.DB;
   await db.prepare(`CREATE TABLE IF NOT EXISTS submission_keys (
     token TEXT PRIMARY KEY NOT NULL,
     activity_id INTEGER NOT NULL UNIQUE REFERENCES activity_log(id) ON DELETE CASCADE
   )`).run();
 
+  const conflict=()=>new Response("Refresh Home to review workouts.",{status:412});
+  const claims=[];
+  if (seen.length) {
+    const {workouts}=await available(env,activityDate,false);
+    if (!selected.size && !input.trim()) {
+      if (seen.some(id=>!workouts.some(w=>w.id===id))) return conflict();
+      try {
+        await db.batch(seen.map(id=>db.prepare(
+          "INSERT INTO garmin_choices(id,activity_id,included) VALUES (?,NULL,0)"
+        ).bind(id)));
+      } catch(error) {
+        if (String(error).includes("garmin_choices.id")) return conflict();
+        throw error;
+      }
+      return Response.json({skipped:true},{"headers":{"Cache-Control":"no-store"}});
+    }
+    const prior=await db.prepare("SELECT activity_id FROM submission_keys WHERE token=?").bind(key).first();
+    if (prior) {
+      const old=await db.prepare(`SELECT c.id,c.included,w.payload FROM garmin_choices c
+        JOIN garmin_workouts w ON w.id=c.id WHERE c.activity_id=?`).bind(prior.activity_id).all();
+      if (old.results.length!==seen.length || old.results.some(c=>!seen.includes(c.id) || !!c.included!==selected.has(c.id))) return conflict();
+      workouts.push(...old.results.map(c=>JSON.parse(c.payload)));
+    }
+    const lines=[];
+    for (const id of seen) {
+      const w=workouts.find(w=>w.id===id);
+      if (!w || (scheduledDate && w.review)) return conflict();
+      if (selected.has(id)) lines.push([w.time,w.label].filter(Boolean).join(" · "));
+      claims.push(db.prepare(`INSERT INTO garmin_choices(id,activity_id,included)
+        SELECT ?,activity_id,? FROM submission_keys WHERE token=?
+        AND NOT EXISTS(SELECT 1 FROM garmin_choices WHERE id=? AND activity_id=submission_keys.activity_id)`)
+        .bind(id,Number(selected.has(id)),key,id));
+    }
+    if (lines.length) input=[input.trim(),"Garmin workouts\n"+lines.join("\n")].filter(Boolean).join("\n\n");
+  }
+
   // D1 serializes this batch. Only a new key inserts a log row. Its generated
   // integer primary key is the largest ID before the next writer can run.
-  const [saved] = await db.batch([
+  let saved;
+  try {
+    [saved] = await db.batch([
     db.prepare(`INSERT INTO activity_log
       (character_id,activity_date,original_input,status)
       SELECT 1, ?, ?, 'pending'
@@ -102,8 +132,13 @@ export async function submitActivity(request, env) {
     db.prepare(`INSERT INTO submission_keys(token,activity_id)
       SELECT ?, (SELECT max(id) FROM activity_log)
       WHERE NOT EXISTS (SELECT 1 FROM submission_keys WHERE token=?)`)
-      .bind(key,key)
-  ]);
+      .bind(key,key),
+    ...claims
+    ]);
+  } catch(error) {
+    if (seen.length && String(error).includes("garmin_choices.id")) return conflict();
+    throw error;
+  }
   if (!saved.meta.changes) return previous(request,db,key,input.trim());
   const activityId = saved.meta.last_row_id;
 
@@ -152,6 +187,9 @@ export const ACTIVITY_CSS = `
     font-weight: normal;
   }
 
+  #workouts label { display:flex; align-items:center; gap:.65em; text-align:left; padding:.55em 0; }
+  #workouts input { width:1.15em; height:1.15em; flex:none; accent-color:#cca77b; }
+  #workouts p { font-size:.9rem; margin:.6em 0 1em; }
   .activity-panel textarea {
     display: block;
     width: 100%;
@@ -187,3 +225,4 @@ export const ACTIVITY_CSS = `
     margin-top: 20px;
   }
 `;
+

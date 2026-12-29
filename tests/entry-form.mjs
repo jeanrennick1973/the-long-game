@@ -68,3 +68,26 @@ test("changed text remains recoverable after a conflict, sign-out discards it",a
   page.logout.submit();
   assert.equal(open().input.value,"");
 });
+
+test("Home accepts Garmin-only submissions and switches to explicit skip when unchecked",async()=>{
+  const target=()=>({addEventListener(n,fn){this[n]=fn;}});
+  const panel={children:[],replaceChildren(){this.children=[]},append(...x){this.children.push(...x)}};
+  const button={},status={},input={...target(),value:"",setCustomValidity(){}};
+  const form={...target(),elements:{activity:input,submission:{value:crypto.randomUUID()}},
+    querySelector:s=>s==="button"?button:panel,setAttribute(){}};
+  const document={getElementById:id=>id==="entry-form"?form:status,querySelector:()=>null,
+    createElement:()=>({...target(),children:[],append(...x){this.children.push(...x)}})};
+  const fetch=async()=>Response.json({items:[{id:"7",label:"Running",time:"07:30",review:false}]});
+  runInNewContext(script,{document,window:target(),fetch,sessionStorage:{getItem:()=>null,setItem(){}},crypto});
+  await new Promise(resolve=>setImmediate(resolve));
+  const box=panel.children[2].children[0];
+  assert.equal(box.checked,true);
+  assert.equal(input.required,false);
+  assert.equal(button.textContent,"Submit Activity");
+  box.checked=false;
+  box.change();
+  assert.equal(button.textContent,"Skip workouts");
+  input.value="Played piano";
+  input.input();
+  assert.equal(button.textContent,"Submit Activity");
+});

@@ -1025,6 +1025,8 @@ export async function interpretActivity(input, env, signal, entryDate) {
 }
 
 export async function interpretWithObjectives(input, apiKey, signal, entryDate, quests) {
+  const workoutRule = input.includes("Garmin workouts\n") ?
+    "\nEach line under Garmin workouts is one completed workout on the entry date. Keep distinct workouts separate. Merge matching prose about the same workout into that activity, never duplicate it. Use recorded distance and duration. Pace, laps and stats alone do not demonstrate improvement." : "";
   const response = await fetch(
     "https://generativelanguage.googleapis.com/v1beta/models/" +
     MODEL + ":generateContent",
@@ -1037,7 +1039,7 @@ export async function interpretWithObjectives(input, apiKey, signal, entryDate, 
       },
       body: JSON.stringify({
         systemInstruction: {
-          parts: [{ text: quests.length ? SYSTEM_PROMPT + questPrompt(quests,entryDate) : SYSTEM_PROMPT }]
+          parts: [{ text: SYSTEM_PROMPT + workoutRule + (quests.length ? questPrompt(quests,entryDate) : "") }]
         },
         contents: [{
           role: "user",
@@ -1087,3 +1089,4 @@ export async function interpretWithObjectives(input, apiKey, signal, entryDate, 
   retainMatches(interpretation,quests,input);
   return interpretation;
 }
+

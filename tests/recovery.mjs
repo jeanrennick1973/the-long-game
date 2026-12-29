@@ -355,3 +355,81 @@ test("private quest rehearsal uses fixed samples and reports only validated matc
   assert.match(failure,/Inconclusive/);
   assert.doesNotMatch(failure,/private details|Pass/);
 });
+
+import {available,day,overnight,homeWorkouts} from "../src/workouts.js";
+function garminFixture(t,date) {
+  const f=fixture(t);
+  f.env.GARMIN_API_KEY="test";
+  const records=[1,2].map(activityId=>({activityId,activityType:{typeKey:"running"},
+    startTimeLocal:date+" 0"+activityId+":15:00",distance:3500,duration:1800,latitude:45}));
+  const calls=[];
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    calls.push(url);
+    if(url.includes("personalapitoken")) return Response.json({access_token:"test"});
+    if(url.includes("activitylist")) return Response.json(records);
+    if(url.includes("activity-service")) return Response.json({summaryDTO:{averageHR:133,latitude:123}});
+    assert.match(JSON.parse(options.body).systemInstruction.parts[0].text,/Merge matching prose/);
+    return response();
+  });
+  const send=(submission=crypto.randomUUID(),chosen=["1"])=>{
+    const body=new URLSearchParams({submission,activity:"The run felt good."});
+    for(const id of ["1","2"]) body.append("seen",id);
+    for(const id of chosen) body.append("workout",id);
+    return submitActivity(new Request("https://example.test/activity",{method:"POST",body}),f.env);
+  };
+  return {...f,send,calls,records};
+}
+
+test("Garmin imports, exclusions and manual text save once across tabs, retries and overnight",async t=>{
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2027-01-01T15:00Z")});
+  const {env,send,get}=garminFixture(t,day());
+  const view=await homeWorkouts(env);
+  assert.equal((await view.json()).items.length,2);
+  const payload=get("SELECT payload FROM garmin_workouts").payload;
+  assert.match(payload,/averageHR/);
+  assert.doesNotMatch(payload,/latitude/);
+  const key=crypto.randomUUID();
+  const results=await Promise.all([send(key),send()]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[303,412]);
+  assert.equal((await send(key)).status,303);
+  assert.equal((await send(key,["2"])).status,412);
+  assert.equal((await available(env,day())).workouts.length,0);
+  await overnight(env,new Date("2027-01-02T05:05Z"),submitActivity);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
+  const row=get("SELECT * FROM activity_log");
+  assert.match(row.original_input,/felt good.*01:15.*3\.5 km/s);
+  assert.doesNotMatch(row.original_input,/02:15/);
+  assert.equal(row.status,"rewarded");
+  assert.equal(get("SELECT count(*) n FROM reward_log").n,1);
+});
+
+test("overnight handles Toronto rollover, delayed arrivals, no December backfill or repeat",async t=>{
+  const {env,get,calls}=garminFixture(t,"2027-01-01");
+  await overnight(env,new Date("2027-01-01T05:05Z"),submitActivity);
+  assert.equal(calls.length,0);
+  for(const hour of ["05","07"]) await overnight(env,new Date("2027-01-03T"+hour+":05Z"),submitActivity);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
+  assert.equal(get("SELECT count(*) n FROM garmin_choices").n,2);
+  assert.equal(get("SELECT activity_date FROM activity_log").activity_date,"2027-01-01");
+});
+
+test("a possible earlier manual run is held for review instead of automatic rewards",async t=>{
+  const {env,get,db}=garminFixture(t,"2027-01-01");
+  db.prepare("INSERT INTO activity_log(character_id,activity_date,status,interpreted_data) VALUES(1,'2027-01-01','rewarded',?)")
+    .run(JSON.stringify({activities:[{title:"Treadmill run",dimensions:["Move"]}]}));
+  await overnight(env,new Date("2027-01-02T07:05Z"),submitActivity);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,1);
+  assert.ok((await available(env,"2027-01-01")).workouts.every(w=>w.review));
+});
+
+test("skip all needs no prose and leaves no entry or overnight reward",async t=>{
+  const {env,get}=garminFixture(t,day());
+  await homeWorkouts(env);
+  const body=new URLSearchParams({activity:"",submission:crypto.randomUUID()});
+  body.append("seen","1");
+  body.append("seen","2");
+  const result=await submitActivity(new Request("https://example.test/activity",{method:"POST",body}),env);
+  assert.ok((await result.json()).skipped);
+  assert.equal((await available(env,day())).workouts.length,0);
+  assert.equal(get("SELECT count(*) n FROM activity_log").n,0);
+});

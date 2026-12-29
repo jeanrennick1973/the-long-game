@@ -8,6 +8,14 @@ export async function checkGarmin(method, secret, page) {
     </form></section>`);
   if (!secret?.trim()) return show("Add GARMIN_API_KEY as a Worker secret first.");
   if (method !== "POST") return show("Check access and preview up to three recent activities.");
+  return fetchGarmin(secret,show);
+}
+
+export function dailyGarmin(secret,date) {
+  return fetchGarmin(secret,()=>null,date);
+}
+
+async function fetchGarmin(secret,show,date) {
   const key = secret.trim().replace(/^ApiKey +/i,"");
   if (/[^!-~]/.test(key)) return show("The saved key contains spaces, line breaks or non-standard characters. Check the copied value.");
   let stage = "contacting Garmin";
@@ -36,8 +44,9 @@ export async function checkGarmin(method, secret, page) {
     const token = typeof data==="string" ? data : data?.access_token ?? data?.accessToken;
     if (typeof token!=="string" || !/^[a-zA-Z0-9._~+/-]+=*$/.test(token.trim()))
       return show("Garmin responded but the access token format was unexpected.");
+    const query = date ? "start=0&limit=30&startDate="+date+"&endDate="+date : "start=0&limit=3";
     stage = "requesting recent workouts";
-    const list = await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?start=0&limit=3",{
+    const list = await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?"+query,{
       method:"GET",redirect:"manual",signal:controller.signal,
       headers:{Authorization:"Bearer "+token.trim(),Accept:"application/json"}
     });
@@ -45,6 +54,16 @@ export async function checkGarmin(method, secret, page) {
     stage = "reading recent workouts";
     const activities = await list.json().catch(()=>null);
     if (!Array.isArray(activities)) return show("Unexpected workout list format. Access unconfirmed.");
+    if (date) {
+      const selected = new Map();
+      for (const item of activities) {
+        if (!/^\d+$/.test(String(item?.activityId)) || !String(item.startTimeLocal).startsWith(date) ||
+            !/^[a-zA-Z_ -]{1,60}$/.test(item.activityType?.typeKey ?? "") ||
+            !(Number.isFinite(item.duration) && item.duration>0)) continue;
+        selected.set(String(item.activityId),item);
+      }
+      return Promise.all([...selected.values()].map(item=>preview(item,token.trim(),controller.signal,true)));
+    }
     if (!activities.length) return show("Workout access verified. Garmin returned no activities.");
     if (!activities.every(item=>item?.activityId!=null || item?.activityType?.typeKey))
       return show("Unexpected workout fields. Access unconfirmed.");
@@ -72,7 +91,7 @@ function summary(item) {
   ].filter(Boolean).join(" · ");
 }
 
-async function preview(item,token,signal) {
+async function preview(item,token,signal,collect=false) {
   const id = String(item.activityId);
   let detail = {};
   let status = "Summary only";
@@ -93,6 +112,23 @@ async function preview(item,token,signal) {
     } catch { /* The list is still usable when details time out. */ }
   }
   const stats = {...item,...detail,...detail.summaryDTO};
+  if (collect) {
+    // Retain performance data only. No route, timestamps of GPS samples or free text.
+    const keys = "distance duration movingDuration elapsedDuration averageSpeed maxSpeed averageHR maxHR averageHeartRate maxHeartRate avgPower averagePower maxPower normPower normalizedPower elevationGain elevationLoss totalAscent totalDescent averageRunningCadenceInStepsPerMinute averageRunCadence averageBikingCadenceInRevPerMinute averageBikeCadence aerobicTrainingEffect trainingEffect anaerobicTrainingEffect activityTrainingLoad trainingLoad vO2MaxValue vo2MaxValue vo2Max avgGroundContactTime avgVerticalOscillation avgVerticalRatio steps calories totalDistance totalDuration totalTimerTime".split(" ");
+    const numeric = obj=>Object.fromEntries(keys.filter(k=>Number.isFinite(obj[k])).map(k=>[k,obj[k]]));
+    const data = numeric(stats);
+    for (const key of ["lapDTOs","laps","splits","splitSummaries"]) {
+      if (Array.isArray(stats[key])) data[key]=stats[key].filter(Boolean).map(part=>({
+        ...numeric({...part,...part.summaryDTO}),
+        splitType:/^[A-Z_ ]{1,60}$/.test(part.splitType ?? "") ? part.splitType : undefined
+      }));
+    }
+    return {id,type:item.activityType.typeKey, label:[item.activityType.typeKey.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase()),
+        Number.isFinite(item.distance) && item.distance>0 && (Math.round(item.distance)/1000)+" km",
+        Math.floor(item.duration/60)+" min "+Math.floor(item.duration%60)+" sec"
+      ].filter(Boolean).join(" · "),
+      time:String(item.startTimeLocal).match(/[ T](\d\d:\d\d)/)?.[1] ?? "",data, detailed:!status};
+  }
   const rows = metrics(stats,item.activityType?.typeKey);
   const groups = [
     ["Laps",stats.lapDTOs],["Laps",stats.laps],["Splits",stats.splits]
