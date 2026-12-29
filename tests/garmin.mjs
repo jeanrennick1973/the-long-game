@@ -135,3 +135,18 @@ test("coverage screen deduplicates, filters 2027 and flags repeated pages",async
   assert.match(elements.coverage.lines.join(" "),/2024 · 1 workouts · 1 runs/);
   assert.doesNotMatch(elements.coverage.lines.join(" "),/2027/);
 });
+
+test("running trends compare separate surfaces and dates only at similar effort",()=>{
+  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
+  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
+  const row=(date,pace,hr=140,seconds=1800,treadmill=false)=>({date,treadmill,effort:{pace,hr,seconds}});
+  const rows=[];
+  for(let i=1;i<=4;i++) rows.push(row("2026-08-0"+i,480),row("2026-12-0"+i,460));
+  rows.push(row("2026-12-04",220),row("2026-08-06",480),row("2026-12-06",320,156),
+    row("2026-12-07",300,140,3600),row("2026-12-08",310,140,1800,true));
+  const lines=compare(rows,"2026-12-28").join(" ");
+  assert.match(lines,/Outdoor · 4 pairs/);
+  assert.match(lines,/20 sec\/km faster/);
+  assert.match(lines,/Treadmill · 0 of 4/);
+  assert.doesNotMatch(compare(rows.slice(0,6),"2026-12-28").join(" "),/faster/);
+});
