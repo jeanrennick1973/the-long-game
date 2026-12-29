@@ -33,7 +33,7 @@
         for(const row of rows){
           if(seen.has(row.id)) continue;
           seen.add(row.id);
-          if(row.effort) efforts.push(row);
+          if(row.sport) efforts.push(row);
           if(row.date>="2027-01-01") continue;
           if(!first || row.date<first) first=row.date;
           if(row.date>last) last=row.date;
@@ -65,11 +65,26 @@
       const target=document.getElementById("trends");
       if(target && (total || efforts.length)) {
         const today=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Toronto"}).format(new Date());
-        for(const text of trendLines(efforts,today)){
-          const p=document.createElement("p");
-          p.textContent=text;
-          target.append(p);
+        const picker=document.createElement("select");
+        picker.setAttribute("aria-label","End of comparison period");
+        picker.style.cssText="font:inherit;padding:8px;background:#20252d;color:#e0e2e6";
+        picker.add(new Option("Through today",today));
+        const now=new Date(today);
+        for(let i=0;i<12;i++){
+          const lastDay=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-i,0));
+          const label=lastDay.toLocaleDateString("en-CA",{month:"long",year:"numeric",timeZone:"UTC"});
+          picker.add(new Option("Through "+label,lastDay.toISOString().slice(0,10)));
         }
+        const draw=()=>{
+          target.replaceChildren(picker);
+          for(const text of trendLines(efforts,picker.value)){
+            const p=document.createElement("p");
+            p.textContent=text;
+            target.append(p);
+          }
+        };
+        picker.addEventListener("change",draw);
+        draw();
       }
     }catch{
       status.textContent="Scan interrupted. Check your connection or sign in again.";
@@ -80,11 +95,11 @@
   });
 })();
 
-// Match by effort and duration only. Pace is the outcome, never a selection criterion.
+// Match by effort and duration only. Performance is the outcome, never a selection criterion.
 function trendLines(rows,today) {
   const end=Date.parse(today);
   const date=days=>new Date(end-days*86400000).toISOString().slice(0,10);
-  const lines=["Running trends",date(179)+" – "+date(90)+" compared with "+date(89)+" – "+today];
+  const lines=["Training trends",date(179)+" – "+date(90)+" compared with "+date(89)+" – "+today];
   const median=values=>{
     values.sort((a,b)=>a-b);
     return (values[Math.floor((values.length-1)/2)]+values[Math.floor(values.length/2)])/2;
@@ -93,11 +108,26 @@ function trendLines(rows,today) {
     const s=Math.round(value);
     return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
   }
-  for(const indoor of [false,true]){
-    const label=indoor?"Treadmill":"Outdoor";
-    const pool=rows.filter(r=>r.treadmill===indoor && r.date>=date(179) && r.date<=today);
-    const earlier=pool.filter(r=>r.date<date(89));
-    const recent=pool.filter(r=>r.date>=date(89));
+  const sports=[
+    ["road","Outdoor running","km"],["treadmill","Treadmill","km"],
+    ["indoorBike","Indoor cycling","W"],["bike","Outdoor cycling","W"],
+    ["virtualBike","Virtual cycling","W"],["erg","Indoor rowing","500 m"],
+    ["row","Outdoor rowing","500 m"],["pool","Pool swimming","100 m"],
+    ["openWater","Open-water swimming","100 m"]
+  ];
+  const start=date(179),pivot=date(89);
+  for(const [sport,label,unit] of sports){
+    const power=unit==="W";
+    const sessions=rows.filter(r=>(r.sport ?? (r.treadmill?"treadmill":"road"))===sport &&
+      r.date>=start && r.date<=today);
+    if(!sessions.length && sport!=="road" && sport!=="treadmill") continue;
+    const pool=sessions.filter(r=>r.effort && Number.isFinite(power?r.effort.watts:r.effort.pace));
+    if(sessions.length && !pool.length){
+      lines.push(label+" · No eligible sessions with heart rate and "+(power?"power.":"distance."));
+      continue;
+    }
+    const earlier=pool.filter(r=>r.date<pivot);
+    const recent=pool.filter(r=>r.date>=pivot);
     const choices=[];
     for(const a of earlier) for(const b of recent){
       const hr=Math.abs(a.effort.hr-b.effort.hr);
@@ -114,14 +144,18 @@ function trendLines(rows,today) {
       lines.push(label+" · "+pairs.length+" of 4 matched pairs needed for a comparison.");
       continue;
     }
-    const change=Math.round(median(pairs.map(([a,b])=>a.pace-b.pace)));
-    const direction=change===0?"No median change":Math.abs(change)+" sec/km "+(change>0?"faster":"slower");
-    const consistent=pairs.filter(([a,b])=>Math.round(a.pace)>Math.round(b.pace)).length;
-    const typical=i=>pace(median(pairs.map(pair=>pair[i].pace)))+"/km at "+
+    const deltas=pairs.map(([a,b])=>power?b.watts-a.watts:a.pace-b.pace);
+    const change=Math.round(median(deltas));
+    const direction=change===0?"No median change":Math.abs(change)+(power?
+      " W "+(change>0?"higher":"lower"):" sec/"+unit+" "+(change>0?"faster":"slower"));
+    const consistent=deltas.filter(value=>value>=0.5).length;
+    const typical=i=>(power?Math.round(median(pairs.map(pair=>pair[i].watts)))+" W":
+      pace(median(pairs.map(pair=>pair[i].pace)))+"/"+unit)+" at "+
       Math.round(median(pairs.map(pair=>pair[i].hr)))+" bpm";
-    lines.push(label+" · "+pairs.length+" pairs",typical(0)+" → "+typical(1),
-      direction+" (median paired change). Faster in "+consistent+" of "+pairs.length+" pairs.");
+    lines.push(label+" · "+pairs.length+" pairs","Period medians · "+typical(0)+" → "+typical(1),
+      "Median within pairs · "+direction+". "+(power?"Higher power":"Faster")+" in "+consistent+" of "+pairs.length+" pairs.");
   }
-  lines.push("Runs of at least 20 minutes, matched within 3 bpm and 20% of duration. Each day is used once per surface. Pace includes stops. Hills, weather and intervals can affect the comparison.");
+  lines.push("Sessions of at least 20 minutes, matched within 3 bpm and 20% of duration. One session per day per category. Pace includes stops. Conditions, equipment and intervals can affect results.");
+  lines.push("Period medians summarize each group separately. The paired change compares each workout with its match first.");
   return lines;
 }

@@ -145,8 +145,29 @@ test("running trends compare separate surfaces and dates only at similar effort"
   rows.push(row("2026-12-04",220),row("2026-08-06",480),row("2026-12-06",320,156),
     row("2026-12-07",300,140,3600),row("2026-12-08",310,140,1800,true));
   const lines=compare(rows,"2026-12-28").join(" ");
-  assert.match(lines,/Outdoor · 4 pairs/);
+  assert.match(lines,/Outdoor running · 4 pairs/);
   assert.match(lines,/20 sec\/km faster/);
   assert.match(lines,/Treadmill · 0 of 4/);
   assert.doesNotMatch(compare(rows.slice(0,6),"2026-12-28").join(" "),/faster/);
+});
+
+test("Garmin uses cycling watts, rowing 500 m and swim 100 m without mixing equipment",async t=>{
+  const items=[];
+  for(const [type,first,second] of [["indoor_cycling",120,135],["indoor_rowing",6000,7200],["lap_swimming",1500,1800]]){
+    for(let i=1;i<=4;i++) for(const month of ["08","12"]){
+      const value=month==="08"?first:second;
+      items.push({activityId:items.length+1,startTimeLocal:"2026-"+month+"-0"+i,activityType:{typeKey:type},
+        elapsedDuration:1800,averageHR:135,...(type==="indoor_cycling"?{avgPower:value}:{distance:value})});
+    }
+  }
+  items.push({...items[0],activityId:99,activityType:{typeKey:"cycling"},avgPower:null,distance:15000});
+  items.push({...items[0],activityId:100,activityType:{typeKey:"strength_training"}});
+  t.mock.method(globalThis,"fetch",async(url,o)=>o.method==="POST"?Response.json({access_token:"test"}):
+    Response.json(new URL(url).searchParams.get("start")==="0"?items:[]));
+  const {rows}=await (await historyCheck(new Request("https://example.test/",{method:"POST"}),"test")).json();
+  assert.equal(rows.at(-1).effort,undefined);
+  const source=readFileSync(new URL("../static-icons/history.js",import.meta.url),"utf8");
+  const compare=runInNewContext(source.slice(source.indexOf("function trendLines"))+";trendLines");
+  const text=compare(rows.filter(r=>r.sport),"2026-12-28").join(" ");
+  for(const str of ["15 W higher","25 sec/500 m faster","20 sec/100 m faster","Outdoor cycling · No eligible"]) assert.ok(text.includes(str),text);
 });

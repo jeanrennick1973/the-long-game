@@ -234,14 +234,14 @@ function metrics(s,type,split=false) {
 export async function historyCheck(request,secret,page) {
   if (request.method==="GET") return page(`
     <section class="activity-panel">
-      <h2>Garmin history &amp; running trends</h2>
+      <h2>Garmin history &amp; training trends</h2>
       <p>Compare your last 90 days with the previous 90. Nothing is saved or awarded.</p>
       <button id="scan" type="button">Check history and trends</button>
       <p id="progress" role="status"></p>
       <div id="trends"></div>
       <div id="coverage"></div>
     </section>
-    <script src="/history.js?v=2" defer></script>`);
+    <script src="/history.js?v=3" defer></script>`);
   const json=data=>Response.json(data,{headers:{"Cache-Control":"no-store"}});
   const offset=Number(new URL(request.url).searchParams.get("start"));
   if (!Number.isSafeInteger(offset) || offset<0 || offset>1000000) return json({error:"Invalid position."});
@@ -265,13 +265,9 @@ export async function historyCheck(request,secret,page) {
         const type=String(item.activityType?.typeKey ?? "").toLowerCase();
         const treadmill=type.includes("treadmill");
         const run=treadmill || /(^|_)running($|_)/.test(type);
-        const hr=item.averageHR ?? item.averageHeartRate;
-        const effort=["running","street_running","treadmill_running"].includes(type) &&
-          Number.isFinite(hr) && hr>0 && Number.isFinite(item.distance) && item.distance>0 &&
-          Number.isFinite(item.elapsedDuration) && item.elapsedDuration>=1200 &&
-          !(item.duration>0 && item.duration<item.elapsedDuration*0.95)
-          ? {hr,seconds:item.elapsedDuration,pace:item.elapsedDuration*1000/item.distance} : undefined;
-        rows.push({id,date,run,treadmill,effort,
+        const sport=trendSports.get(type);
+        const effort=trainingEffort(item,sport);
+        rows.push({id,date,run,treadmill,sport,effort,
           timed:run && Number.isFinite(item.elapsedDuration) && item.elapsedDuration>0 &&
             Number.isFinite(item.distance) && item.distance>0,
           best:run && Object.keys(item).some(k=>/^best(?:Time|Effort)/i.test(k) && Number.isFinite(item[k]) && item[k]>0)});
@@ -280,4 +276,28 @@ export async function historyCheck(request,secret,page) {
     }
     return json({rows,next});
   });
+}
+
+// Separate environments and measuring methods. A workout summary cannot
+// establish a fastest segment, a strength rep record or a technical skill.
+const trendSports=new Map([
+  ["running","road"],["street_running","road"],["treadmill_running","treadmill"],
+  ["cycling","bike"],["road_biking","bike"],["indoor_cycling","indoorBike"],
+  ["virtual_ride","virtualBike"],["indoor_rowing","erg"],["rowing","row"],
+  ["lap_swimming","pool"],["pool_swimming","pool"],["open_water_swimming","openWater"]
+]);
+
+function trainingEffort(item,sport) {
+  const hr=item.averageHR ?? item.averageHeartRate;
+  const seconds=item.elapsedDuration;
+  if (!sport || !Number.isFinite(hr) || hr<=0 || !Number.isFinite(seconds) ||
+      seconds<1200 || (item.duration>0 && item.duration<seconds*0.95)) return;
+  if (["bike","indoorBike","virtualBike"].includes(sport)) {
+    const watts=item.avgPower ?? item.averagePower ?? item.averageWatts;
+    if (Number.isFinite(watts) && watts>0) return {hr,seconds,watts};
+    return;
+  }
+  if (!Number.isFinite(item.distance) || item.distance<=0) return;
+  const metres=["erg","row"].includes(sport)?500:["pool","openWater"].includes(sport)?100:1000;
+  return {hr,seconds,pace:seconds*metres/item.distance};
 }
