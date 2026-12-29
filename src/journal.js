@@ -75,6 +75,17 @@ export async function getJournal(env, page = 1) {
   };
 }
 
+function renderText(text) {
+  const marker = "Garmin workouts\n";
+  const start = text.lastIndexOf(marker);
+  if (start < 0 || (start !== 0 && !text.slice(0,start).endsWith("\n\n"))) return escapeHtml(text);
+  const lines = text.slice(start + marker.length).split("\n");
+  if (!lines.every(line => / · \d+ min \d+ sec$/.test(line))) return escapeHtml(text);
+  const prose = start ? escapeHtml(text.slice(0,start-2)) : "";
+  return prose + '<span class="journal-garmin' + (prose ? ' attached' : '') +
+    '"><span>Garmin workouts</span>' + escapeHtml(lines.join("\n")) + '</span>';
+}
+
 export function renderJournal(data) {
   const entries = data.days.map(day => `
     <article class="journal-entry">
@@ -86,7 +97,7 @@ export function renderJournal(data) {
       <div class="journal-ornament">◆</div>
 
       ${day.entries.map(entry => `
-        <div class="journal-text">${escapeHtml(entry.text)}</div>
+        <div class="journal-text">${renderText(entry.text)}</div>
       `).join("")}
 
     </article>
@@ -168,6 +179,25 @@ export const JOURNAL_CSS = `
     overflow-wrap: anywhere;
   }
 
+  .journal-garmin {
+    display: block;
+    color: #b2bbc6;
+    font-size: .9rem;
+    line-height: 1.6;
+  }
+
+  .journal-garmin.attached {
+    border-top: 1px solid #79634b;
+    margin-top: 16px;
+    padding-top: 12px;
+  }
+
+  .journal-garmin > span {
+    display: block;
+    color: #cda77c;
+    margin-bottom: 3px;
+  }
+
   .journal-text + .journal-text {
     margin-top: 18px;
     padding-top: 18px;
@@ -196,3 +226,4 @@ export const JOURNAL_CSS = `
     text-decoration: underline;
   }
 `;
+
