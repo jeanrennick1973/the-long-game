@@ -95,27 +95,62 @@ async function preview(item,token,signal) {
   const stats = {...item,...detail,...detail.summaryDTO};
   const rows = metrics(stats,item.activityType?.typeKey);
   const groups = [
-    ["Laps",stats.lapDTOs],["Laps",stats.laps],["Splits",stats.splits],
-    ["Split summaries",stats.splitSummaries]
+    ["Laps",stats.lapDTOs],["Laps",stats.laps],["Splits",stats.splits]
   ];
   const group = groups.find(([,values])=>Array.isArray(values) && values.length);
-  let splits = "<p>No lap or split data in this response.</p>";
+  let splits = "";
   if (group) {
     const [name,values] = group;
     const parts = values.map((part,i)=>{
       if (!part || typeof part!=="object") return "";
-      const kind = typeof part.splitType==="string" && /^[A-Z_ ]{1,60}$/.test(part.splitType)
-        ? part.splitType.toLowerCase().replaceAll("_"," ") : String(i+1);
+      const kind = (name==="Laps" ? "Lap " : "Split ")+(i+1);
       const fields = metrics({...part,...part.summaryDTO},item.activityType?.typeKey,true);
       return fields.length ? "<p>"+kind+" · "+fields.join(" · ")+"</p>" : "";
     }).join("");
     splits = "<details><summary>"+name+" ("+values.length+")</summary>"+
       (parts || "<p>No recognized split metrics.</p>")+"</details>";
   }
+  splits += breakdown(stats.splitSummaries,item.activityType?.typeKey);
+  if (!splits) splits = "<p>No lap or split data in this response.</p>";
   return "<details><summary>"+summary(item)+"</summary>"+
     (status ? "<p>"+status+"</p>" : "")+
     (rows.length ? "<p>"+rows.join("<br>")+"</p>" : "<p>No additional metrics available.</p>")+
     splits+"</details>";
+}
+
+// Garmin may summarize the same seconds by workout phase and by movement.
+const phases = new Map([
+  ["INTERVAL_WARMUP","Warm-up"], ["INTERVAL_ACTIVE","Active effort"],
+  ["INTERVAL_RECOVERY","Recovery"], ["INTERVAL_REST","Rest"],
+  ["INTERVAL_COOLDOWN","Cooldown"]
+]);
+const movement = new Map([
+  ["RWD_RUN","Running"], ["RWD_WALK","Walking"], ["RWD_IDLE","Idle"]
+]);
+
+function breakdown(parts,type) {
+  if (!Array.isArray(parts)) return "";
+  const sections = [
+    ["Workout phases",phases,[]], ["Run/walk breakdown",movement,[]],
+    ["Other summaries",new Map(),[]]
+  ];
+  for (const part of parts) {
+    if (!part || typeof part!=="object") continue;
+    const key = String(part.splitType ?? "").toUpperCase().replaceAll(" ","_");
+    const [,labels,rows] = sections.find(([,map])=>map.has(key)) ?? sections[2];
+    const fields = metrics({...part,...part.summaryDTO},type,true);
+    if (!fields.length) continue;
+    const label = labels.get(key) ?? (/^[A-Z_]{1,60}$/.test(key)
+      ? key[0]+key.slice(1).toLowerCase().replaceAll("_"," ") : "Segment");
+    rows.push({order:[...labels.keys()].indexOf(key),html:
+      "<p><strong>"+label+"</strong><br>"+fields.join(" · ")+"</p>"});
+  }
+  const groups = sections.filter(([, ,rows])=>rows.length);
+  if (!groups.length) return "";
+  const note = groups.length>1 ? "<p>These totals overlap. Each section describes the same workout.</p>" : "";
+  return "<details><summary>Workout breakdown</summary>"+note+
+    groups.map(([title,,rows])=>"<h3>"+title+"</h3>"+
+      rows.sort((a,b)=>a.order-b.order).map(row=>row.html).join("")).join("")+"</details>";
 }
 
 function clock(seconds) {

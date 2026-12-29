@@ -77,3 +77,19 @@ test("details show measured values, safe splits and partial results without leak
   for(const s of ["Pace 8:03/km","Avg HR 150","Max HR 180","Anaerobic effect 0","Training load 77","Laps (1)","Pace 6:00/km","HTTP 503","Avg HR 123"]) assert.ok(html.includes(s),s);
   assert.doesNotMatch(html,/private|bad/);
 });
+
+test("each workout keeps its own overlapping summaries alongside ordered laps",async t=>{
+  const split=(splitType,duration)=>({splitType,duration});
+  const items=[{activityId:1,laps:[{duration:35}],splitSummaries:[
+    split("INTERVAL_COOLDOWN",301),split("INTERVAL_ACTIVE",1980),
+    split("INTERVAL_WARMUP",300),split("RWD_WALK",11),split("RWD_RUN",2570)
+  ]},{activityId:2,splitSummaries:[split("INTERVAL_REST",45)]}];
+  t.mock.method(globalThis,"fetch",async (url,o)=>o.method==="POST"
+    ? Response.json({access_token:"test"}) : Response.json(url.includes("activitylist")?items:{}));
+  const html=await checkGarmin("POST","key",s=>s);
+  assert.match(html,/Laps \(1\).*totals overlap.*Workout phases.*Warm-up.*5:00.*Active effort.*33:00.*Cooldown.*5:01.*Run\/walk breakdown.*Running.*42:50.*Walking.*0:11/s);
+  assert.equal(html.match(/totals overlap/g).length,1);
+  assert.equal(html.match(/Workout breakdown/g).length,2);
+  assert.match(html,/Walking.*<summary>Activity<\/summary>.*Rest.*0:45/s);
+  assert.doesNotMatch(html,/RWD_|INTERVAL_/);
+});
