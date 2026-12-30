@@ -92,6 +92,7 @@ test("Toronto midnight renews annual milestones and LWL while preserving progres
 const script = name => readFileSync(new URL("../scripts/"+name+".sql",import.meta.url),"utf8");
 function rehearsal(t) {
   const {db,env} = fixture(t);
+  db.function("current_timestamp",()=>"2026-12-31 22:00:00");
   db.exec(`
     CREATE TRIGGER attribute_revision_guard BEFORE UPDATE ON attributes FOR EACH ROW
       WHEN NEW.revision != OLD.revision + 1 BEGIN SELECT RAISE(ABORT,'Attribute revision conflict'); END;
@@ -104,6 +105,10 @@ function rehearsal(t) {
       stage TEXT,attempts INTEGER,retry_after INTEGER,PRIMARY KEY(activity_id,stage));
     CREATE TABLE submission_keys(token TEXT PRIMARY KEY NOT NULL,
       activity_id INTEGER NOT NULL UNIQUE REFERENCES activity_log(id) ON DELETE CASCADE);
+    CREATE TABLE character_profile(character_id INTEGER PRIMARY KEY REFERENCES character(id),data TEXT);
+    INSERT INTO character_profile VALUES(1,'{"interests":"test profile"}');
+    CREATE TABLE garmin_workouts(id TEXT PRIMARY KEY,workout_date TEXT NOT NULL,payload TEXT NOT NULL);
+    CREATE TABLE garmin_choices(id TEXT PRIMARY KEY,activity_id INTEGER REFERENCES activity_log(id) ON DELETE CASCADE,included INTEGER NOT NULL);
     CREATE TABLE backup_auth(id INTEGER PRIMARY KEY,ciphertext TEXT);
     CREATE TABLE backup_runs(kind TEXT,period TEXT,status TEXT);
     INSERT INTO backup_auth VALUES(1,'placeholder');
@@ -111,6 +116,9 @@ function rehearsal(t) {
     INSERT INTO activity_log(id,character_id,activity_date,original_input,status,interpreted_data)
       VALUES(1,1,'2026-12-19','Test','rewarded','{"activities":[]}'),
             (4,1,'2026-12-27','Test retry','pending',NULL);
+    INSERT INTO garmin_workouts VALUES('1','2026-12-19','{}'),('2','2026-12-19','{}'),
+      ('3','2026-12-27','{}'),('4','2026-12-30','{}');
+    INSERT INTO garmin_choices VALUES('1',1,1),('2',1,0),('3',NULL,0);
     INSERT INTO submission_keys VALUES('sample-key',1);
     INSERT INTO activity_retries VALUES(4,'pending',1,0);
     INSERT INTO reward_log VALUES(1,1,10,0,'Test','0.1');
@@ -121,7 +129,7 @@ function rehearsal(t) {
   `);
   return {db,env};
 }
-const request = "INSERT INTO launch_request_2027 VALUES(2,4)";
+const request = "INSERT INTO launch_request_2027 VALUES(2,4,4,3)";
 const review = db => ({...db.prepare(script("launch-review")).get()});
 async function restoreCopy(t, db) {
   const data = await snapshot({
@@ -145,6 +153,8 @@ test("restore both sides of launch, retain backup state and score a fresh entry"
   assert.equal((await getCharacter(env)).rank,"Silver");
   const oldCopy=await restoreCopy(t,db);
   assert.deepEqual(review(oldCopy),before);
+  assert.equal(before.workouts,4);
+  assert.equal(before.choices,3);
   db.exec(script("launch-prepare"));
   assert.deepEqual(review(db),before);
   db.exec(request);
@@ -164,7 +174,11 @@ test("restore both sides of launch, retain backup state and score a fresh entry"
   assert.deepEqual((await getJournal(env)).days,[]);
   assert.ok((await getLwlDashboard(env)).scores.every(s=>s.total===0));
   const clean=await restoreCopy(t,db);
+  for(const store of [oldCopy,db,clean]) {
+    assert.equal(store.prepare("SELECT data FROM character_profile").get().data,'{"interests":"test profile"}');
+  }
   assert.deepEqual(review(clean),{entries:0,earliest:null,latest:null,last_id:null,
+    workouts:0,choices:0,first_workout:null,last_workout:null,submissions:0,
     processed:0,rewards:0,events:0,retries:0,achievements:0});
   assert.throws(()=>clean.exec("UPDATE attributes SET xp=100"),/revision conflict/);
   t.mock.method(globalThis,"fetch",async()=>Response.json({
@@ -184,6 +198,11 @@ test("reset rejects unexpected data, stale counts and late failures atomically",
   const {db}=rehearsal(t);
   db.exec(script("launch-prepare"));
   for (const change of [
+    "UPDATE garmin_workouts SET workout_date='2027-01-01' WHERE id='4'",
+    "UPDATE garmin_workouts SET workout_date='2026-12-20' WHERE id='1'",
+    "UPDATE garmin_choices SET id='orphan' WHERE id='3'",
+    "INSERT INTO garmin_choices VALUES('4',NULL,0)",
+    "INSERT INTO garmin_workouts VALUES('5','2026-12-31','{}')",
     "UPDATE activity_log SET activity_date='2027-01-01'",
     "UPDATE activity_log SET character_id=2",
     "INSERT INTO activity_log(id,character_id,activity_date) VALUES(9,1,'2026-12-31')",
@@ -198,7 +217,7 @@ test("reset rejects unexpected data, stale counts and late failures atomically",
     assert.equal(db.prepare("SELECT sum(xp) n FROM attributes").get().n,15);
     db.exec("ROLLBACK TO scenario; RELEASE scenario");
   }
-  assert.throws(()=>db.exec("INSERT INTO launch_request_2027 VALUES(2,3)"),/Review/);
+  assert.throws(()=>db.exec("INSERT INTO launch_request_2027 VALUES(2,3,4,3)"),/Review/);
 });
 
 test("launch pages are private and render correctly before the first entry",async t=>{
@@ -225,4 +244,62 @@ test("launch pages are private and render correctly before the first entry",asyn
     if (path==="/") assert.doesNotMatch(html,/Bronze Rank|0\.00 \/ 100/);
     if (path==="/lwl") assert.equal(html.match(/0\.00 \/ 100/g)?.length,8);
   }
+});
+
+test("launch window follows Toronto midnight and blocks repeated use",t=>{
+  const {db}=rehearsal(t);
+  db.exec(script("launch-prepare"));
+  for(const [utc,allowed] of [
+    ["2026-12-31 04:59:59",false],["2026-12-31 05:00:00",true],
+    ["2027-01-01 04:59:59",true],["2027-01-01 05:00:00",false]
+  ]){
+    db.function("current_timestamp",()=>utc);
+    db.exec("SAVEPOINT clock");
+    if(allowed){
+      db.exec(request);
+      assert.throws(()=>db.exec(request),/Toronto/);
+    }else assert.throws(()=>db.exec(request),/Toronto/);
+    db.exec("ROLLBACK TO clock; RELEASE clock");
+    assert.equal(review(db).workouts,4);
+  }
+});
+
+import { calculateDimensionScore, DIMENSIONS, getEngagementAward, getQuarterStart } from "../src/lwl.js";
+import { LWL_CATEGORIES } from "../src/catalogue.js";
+import { allocateRewards } from "../src/rewards.js";
+import { interpretActivity } from "../src/ai.js";
+
+test("all eight LWL dimensions reach the component limits and repetition resets quarterly",()=>{
+  assert.equal(DIMENSIONS.length,8);
+  for(const dimension of DIMENSIONS){
+    const events=LWL_CATEGORIES[dimension].map(category=>({dimension,category,
+      engagement_awarded:12000,highlight_points:10}));
+    const s=calculateDimensionScore(dimension,events);
+    assert.deepEqual([s.engagement,s.variety,s.highlights,s.total],[50,30,20,100]);
+    assert.equal(calculateDimensionScore(dimension,[]).total,0);
+  }
+  assert.equal(getQuarterStart("2027-03-31"),"2027-01-01");
+  assert.equal(getQuarterStart("2027-04-01"),"2027-04-01");
+  assert.deepEqual([49,50,100].map(n=>getEngagementAward("Move","routine",100,n)),[100,50,25]);
+  assert.deepEqual([4,5,15].map(n=>getEngagementAward("Learn","language",500,n)),[500,250,125]);
+  for(const d of ["Explore","Challenge"]) assert.equal(getEngagementAward(d,"test",500,100),500);
+});
+
+test("AI response handling keeps the strongest supported tier per attribute and excludes ineligible media",async t=>{
+  const item={title:"Piano",classification:"routine",attributes:["Creativity"],dimensions:["Create"],
+    highlights:[],lwl_categories:[{dimension:"Create",category:"music",subcategory:"piano"}]};
+  const activities=[item,{...item,development:[
+    {attribute:"Creativity",tier:"practice",evidence:"Practised the passage"},
+    {attribute:"Creativity",tier:"improvement",evidence:"Reached tempo"},
+    {attribute:"Creativity",tier:"mastery",evidence:" "},
+    {attribute:"Vitality",tier:"major",evidence:"Wrong attribute"}
+  ]},{...item,media_status:"excluded",title:"Background TV"}];
+  t.mock.method(globalThis,"fetch",async()=>Response.json({
+    candidates:[{content:{parts:[{text:JSON.stringify({activities})}]}}]
+  }));
+  const result=await interpretActivity("Played piano twice, reached tempo the second time. TV on in background.",
+    {GEMINI_API_KEY:"mock"},undefined,"2027-01-01");
+  assert.deepEqual(allocateRewards(result).map(r=>[r.attribute,r.xp_awarded,r.development_awarded]),
+    [["Creativity",10,0],["Creativity",10,5]]);
+  assert.equal(result.activities[2].classification,"excluded");
 });
