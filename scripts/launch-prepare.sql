@@ -9,8 +9,8 @@ CREATE TABLE launch_request_2027 (
 
 CREATE TRIGGER prepare_launch_2027 AFTER INSERT ON launch_request_2027
 BEGIN
-  -- Toronto is UTC-5 on this date. Refuse early, late and repeated requests.
-  SELECT CASE WHEN CURRENT_TIMESTAMP < '2026-12-31 05:00:00'
+  -- Toronto is UTC-5 on these dates. Refuse early, late and repeated requests.
+  SELECT CASE WHEN CURRENT_TIMESTAMP < '2026-12-30 05:00:00'
     OR CURRENT_TIMESTAMP >= '2027-01-01 05:00:00'
     OR (SELECT count(*) FROM launch_request_2027) <> 1
     THEN RAISE(ABORT,'Review Toronto launch date and request') END;

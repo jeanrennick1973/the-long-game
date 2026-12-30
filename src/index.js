@@ -1,3 +1,4 @@
+import { launch, paused } from "./launch.js";
 import { assessTraining } from "./training.js";
 import { homeWorkouts, overnight } from "./workouts.js";
 import { checkGarmin, historyCheck } from "./garmin.js";
@@ -293,6 +294,15 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/launch-2027" && ["GET","POST"].includes(request.method)) {
+        return await launch(request,env,page);
+      }
+      if (["/","/activity","/workouts"].includes(url.pathname) && await paused(env.DB)) {
+        if (url.pathname === "/workouts") return Response.json({items:[]});
+        if (url.pathname === "/activity") return new Response("Logging resumes January 1.",{status:412});
+        return page(navigation("/")+"<p>Ready for January 1. Logging opens at midnight in Toronto.</p>");
       }
 
       if (url.pathname === "/workouts" && request.method === "POST") {

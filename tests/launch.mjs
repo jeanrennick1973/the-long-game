@@ -250,7 +250,7 @@ test("launch window follows Toronto midnight and blocks repeated use",t=>{
   const {db}=rehearsal(t);
   db.exec(script("launch-prepare"));
   for(const [utc,allowed] of [
-    ["2026-12-31 04:59:59",false],["2026-12-31 05:00:00",true],
+    ["2026-12-30 04:59:59",false],["2026-12-30 05:00:00",true],
     ["2027-01-01 04:59:59",true],["2027-01-01 05:00:00",false]
   ]){
     db.function("current_timestamp",()=>utc);
@@ -302,4 +302,41 @@ test("AI response handling keeps the strongest supported tier per attribute and 
   assert.deepEqual(allocateRewards(result).map(r=>[r.attribute,r.xp_awarded,r.development_awarded]),
     [["Creativity",10,0],["Creativity",10,5]]);
   assert.equal(result.activities[2].classification,"excluded");
+});
+
+import { launch,paused,reviewSQL,triggerSQL,tableSQL } from "../src/launch.js";
+
+test("private launch uses rehearsed SQL, fails closed and only retries the clean backup",async t=>{
+  assert.equal(tableSQL+"\n\n"+triggerSQL,script("launch-prepare").slice(script("launch-prepare").indexOf("CREATE TABLE")).trim());
+  assert.equal(reviewSQL,script("launch-review").trim());
+  t.mock.timers.enable({apis:["Date"],now:Date.parse("2026-12-30T23:00Z")});
+  const {db,env}=rehearsal(t);
+  db.function("current_timestamp",()=>"2026-12-30 23:00:00");
+  // D1 defers statement compilation until the batch is executed.
+  const prepare=env.DB.prepare;
+  env.DB.prepare=sql=>{
+    const deferred=(...args)=>({run:()=>prepare(sql).bind(...args).run()});
+    return {first:()=>prepare(sql).first(),all:()=>prepare(sql).all(),bind:deferred,...deferred()};
+  };
+  const before=review(db);
+  let calls=0;
+  const backup=async()=>++calls===1||calls===3?{error:"verify"}:{hash:"verified",name:"backup-"+calls};
+  const send=(action,review="")=>launch(new Request(BASE_URL+"/launch-2027",action?
+    {method:"POST",body:new URLSearchParams({action,review})}:{}),env,s=>s,backup);
+  const token=(await send()).match(/name="review" value="([^"]+)"/)[1];
+  assert.match(await send("reset","old"),/Data changed/);
+  assert.equal(calls,0);
+  assert.match(await send("reset",token),/Nothing was cleared/);
+  assert.deepEqual(review(db),before);
+  assert.match(await send("reset",token),/Clean backup pending/);
+  assert.equal(review(db).entries,0);
+  assert.ok(await paused(env.DB));
+  assert.match(await send("reset",token),/Clean backup pending/);
+  assert.equal(calls,3);
+  assert.match(await send("backup"),/Both Drive backups verified/);
+  assert.match(await send(),/backup-2.*backup-4/);
+  assert.equal(calls,4);
+  t.mock.timers.tick(Date.parse("2027-01-01T05:00Z")-Date.now());
+  assert.equal(await paused(env.DB),false);
+  assert.match(await send("reset",token),/closed/);
 });

@@ -12,15 +12,19 @@ The starting character is Bronze, level 53. Each attribute has zero XP and zero 
 
 ## Rehearsal
 
-Run `node --test tests/*.mjs` with Node 24 from the project root. The launch tests use synthetic SQLite data and simulated Google responses. They never connect to D1. The preparation SQL is outside the Worker and is never run on deployment.
+Run `node --test tests/*.mjs` with Node 24 from the project root. The launch tests use synthetic SQLite data and simulated Google responses. They never connect to D1. Deployment never runs the reset. The private page executes the rehearsed SQL only on signed-in, same-origin form submission.
 
-## December 31 only · before the first real entry
+## December 30–31 · before the first real entry
+
+Use the [private launch page](https://the-long-game.jean-rennick.workers.dev/launch-2027) after closing Home tabs and reviewing December test entries. Its button verifies a Drive backup, runs the guarded reset, checks the counts and attributes and verifies a second backup. Reopen the page after any interruption to check the result. After success logging pauses until Toronto midnight January 1.
+
+## Manual D1 fallback only if no reset was recorded
 
 1. Stop adding test entries and let any submissions and background recovery finish. Close Home on all devices. Opening Home can cache Garmin workouts again, so use direct links until January 1. Confirm the D1 target is the-long-game-db. Work before midnight in Toronto, away from scheduled backups.
 2. Run [the read-only review](scripts/launch-review.sql) in D1. Review the Journal for anything to keep. The reset removes **all** December test entries and their linked records, including pending or unscored entries. It clears the local December Garmin cache and all workout choices, including standalone skips. It leaves the Garmin account, character profile, credentials and backup settings intact. Stop if any are real, if achievements exist or if an entry or workout falls outside December 2026. If a table is missing, stop and check the schema.
 3. Create a new manual backup in [Backup Settings](https://the-long-game.jean-rennick.workers.dev/backup). Record the verified filename and the current D1 Time Travel bookmark. Keep the copy private. See [Recovery](RECOVERY.md) for a local restore check.
 4. Only after approval, execute [the preparation SQL](scripts/launch-prepare.sql) on D1. It creates a request table and trigger. If needed, execute the table statement and the entire trigger definition separately. Stop on errors. Check the trigger exists in sqlite_master before continuing.
-5. Run the read-only review again. If counts have changed, stop and repeat the backup. The next statement is the actual reset. The trigger only accepts December 31, 2026 in Toronto. Replace all four placeholders with the corresponding review results. Never substitute example values.
+5. Run the read-only review again. If counts have changed, stop and repeat the backup. The next statement is the actual reset. The trigger only accepts December 30–31, 2026 in Toronto. Replace all four placeholders with the corresponding review results. Never substitute example values.
 
 ```sql
 INSERT INTO launch_request_2027 (expected_count, expected_last_id, expected_workouts, expected_choices)
