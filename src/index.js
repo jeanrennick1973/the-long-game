@@ -275,10 +275,17 @@ export default {
 
       const url = new URL(request.url);
 
+      if (["/api/stridelab/status","/api/stridelab/activities"].includes(url.pathname)) {
+        return await slbActivities(request,env);
+      }
+
       const authenticated =
         await validSession(request, env);
 
       if (!authenticated) {
+        if (url.pathname === "/stridelab/connect" && request.method === "GET") {
+          return slbPage("<p>Sign in to The Journey first, then reopen this connection page.</p><p><a href=\"/\">Open The Journey</a></p>",401);
+        }
         if (
           url.pathname !== "/" ||
           request.method !== "GET"
@@ -294,6 +301,10 @@ export default {
           </a>
           <p>Private access only.</p>
         `);
+      }
+
+      if (url.pathname === "/stridelab/connect") {
+        return await slbConnect(request,env);
       }
 
       if (url.pathname === "/launch-2027" && ["GET","POST"].includes(request.method)) {
@@ -458,4 +469,93 @@ export default {
   }
 };
 
+
+
+// StrideLab has read-only access to recent Garmin summaries. No journal or
+// training database access, no Garmin credentials in responses.
+const SLB_HEADERS={"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+const slbJson=(value,status=200)=>Response.json(value,{status,headers:SLB_HEADERS});
+const slbHex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+async function slbDigest(token){
+  return slbHex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token)));
+}
+function slbPage(content,status=200){
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StrideLab connection</title><style>body{font:16px system-ui;margin:40px auto;max-width:640px;padding:0 20px;color:#17283c}button{font:inherit;padding:12px 18px;border:0;border-radius:8px;background:#1265e9;color:#fff}input{box-sizing:border-box;width:100%;font:16px monospace;padding:12px;margin:12px 0}a{color:#1265e9}</style><h1>Connect StrideLab</h1>${content}<p><a href="/">Return to The Journey</a></p></html>`,{status,headers:{...SLB_HEADERS,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"}});
+}
+async function slbConnect(request,env){
+  if(request.method==="GET"){
+    if(!env.GARMIN_API_KEY?.trim())return slbPage("<p>Garmin is not configured in The Journey.</p>",503);
+    return slbPage('<p>Generate a private access token allowing StrideLab to read your recent Garmin workouts. Your Garmin key remains in The Journey.</p><p>Generating another token replaces the previous StrideLab token on all computers. It does not change your Garmin key.</p><form method="post" action="/stridelab/connect"><button type="submit">Generate StrideLab token</button></form>');
+  }
+  if(request.method!=="POST")return slbPage("<p>Method not allowed.</p>",405);
+  if(!env.GARMIN_API_KEY?.trim())return slbPage("<p>Garmin is not configured in The Journey.</p>",503);
+  const token="slb_"+slbHex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS stridelab_bridge_access (id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL)").run();
+  await env.DB.prepare("INSERT OR REPLACE INTO stridelab_bridge_access (id, token_hash) VALUES (1, ?)").bind(await slbDigest(token)).run();
+  return slbPage(`<p>Copy this token into StrideLab on your Mac or PC. Save it privately if you will need it on a second computer. It cannot be recovered from this page later.</p><label>StrideLab token<input readonly value="${token}" autocomplete="off" spellcheck="false"></label><p>Your Garmin connection in The Journey is unchanged.</p>`);
+}
+async function slbAuthorized(request,env){
+  const auth=request.headers.get("Authorization")||"";
+  if(!/^Bearer slb_[0-9a-f]{64}$/.test(auth))return false;
+  try{
+    const record=await env.DB.prepare("SELECT token_hash FROM stridelab_bridge_access WHERE id=1 AND token_hash=?").bind(await slbDigest(auth.slice(7))).first();
+    return !!record;
+  }catch{return false;}
+}
+function slbDate(value){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value||""))return null;
+  const ms=Date.parse(value+"T00:00:00Z");
+  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===value?ms:null;
+}
+const SLB_NUMBERS=("distance duration movingDuration elapsedDuration averageSpeed maxSpeed averageHR maxHR averageHeartRate maxHeartRate avgPower averagePower averageWatts maxPower normPower normalizedPower elevationGain elevationLoss totalAscent totalDescent averageRunningCadenceInStepsPerMinute averageRunCadence averageBikingCadenceInRevPerMinute averageBikeCadence aerobicTrainingEffect trainingEffect anaerobicTrainingEffect activityTrainingLoad trainingLoad calories totalDistance totalDuration totalTimerTime").split(" ");
+function slbSummary(item){
+  const id=String(item?.activityId??"");
+  const type=item?.activityType?.typeKey;
+  const stamp=item?.startTimeLocal;
+  if(!/^\d+$/.test(id)||typeof type!=="string"||!/^[a-zA-Z_ -]{1,60}$/.test(type)||typeof stamp!=="string"||!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(stamp))throw Error("Unexpected Garmin activity identity");
+  return {activityId:id, activityType:{typeKey:type},startTimeLocal:stamp,
+    activityName:typeof item.activityName==="string"?item.activityName.slice(0,250):type,
+    ...Object.fromEntries(SLB_NUMBERS.filter(k=>Number.isFinite(item[k])).map(k=>[k,item[k]]))};
+}
+async function slbActivities(request,env){
+  if(request.method!=="GET")return slbJson({error:"Method not allowed."},405);
+  if(!await slbAuthorized(request,env))return slbJson({error:"StrideLab token is missing or invalid."},401);
+  if(!env.GARMIN_API_KEY?.trim())return slbJson({error:"Garmin is not configured in The Journey."},503);
+  const url=new URL(request.url);
+  if(url.pathname==="/api/stridelab/status")return slbJson({ok:true});
+  const start=url.searchParams.get("start"),end=url.searchParams.get("end"),a=slbDate(start),b=slbDate(end);
+  const now=Date.now(),day=86400000;
+  if(a===null||b===null||a>b||b-a>29*day||a<now-32*day||b>now+2*day)return slbJson({error:"Choose a recent date range of at most 30 days."},400);
+  const secret=env.GARMIN_API_KEY.trim().replace(/^ApiKey +/i,"");
+  if(!secret||/[^!-~]/.test(secret))return slbJson({error:"Garmin key configuration is invalid."},503);
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),22000);
+  try {
+    const tokenResponse=await fetch("https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token",{method:"POST",redirect:"manual",signal:controller.signal,headers:{Authorization:"ApiKey "+secret}});
+    if(!tokenResponse.ok)return slbJson({error:"Garmin authentication failed (HTTP "+tokenResponse.status+")."},502);
+    const raw=(await tokenResponse.text()).trim();
+    let response;
+    try{response=JSON.parse(raw)}catch{response=raw}
+    const token=typeof response==="string"?response:response?.access_token??response?.accessToken;
+    if(typeof token!=="string"||!/^[a-zA-Z0-9._~+/-]+=*$/.test(token.trim()))return slbJson({error:"Garmin token response was unexpected."},502);
+    const items=[],seen=new Set();
+    let offset=0;
+    for(let page=0;page<20;page++){
+      const query=new URLSearchParams({start:String(offset),limit:"100",startDate:start,endDate:end});
+      const result=await fetch("https://personal.connectapi.garmin.com/activitylist-service/activities/search/activities?"+query,{redirect:"manual",signal:controller.signal,headers:{Authorization:"Bearer "+token.trim(),Accept:"application/json"}});
+      if(!result.ok)return slbJson({error:"Garmin activities request failed (HTTP "+result.status+")."},502);
+      const rows=await result.json();
+      if(!Array.isArray(rows))return slbJson({error:"Unexpected Garmin activity list."},502);
+      if(!rows.length)return slbJson({items});
+      for(const row of rows){
+        const item=slbSummary(row),date=item.startTimeLocal.slice(0,10);
+        if(seen.has(item.activityId))return slbJson({error:"Repeated Garmin activity page; no partial import."},502);
+        seen.add(item.activityId);
+        if(date>=start&&date<=end)items.push(item);
+      }
+      offset+=rows.length;
+    }
+    return slbJson({error:"Garmin activity limit reached; no partial import."},502);
+  }catch{return slbJson({error:"Garmin activity retrieval did not complete. Try again."},502)}
+  finally{clearTimeout(timer)}
+}
 
