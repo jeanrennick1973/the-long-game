@@ -473,7 +473,8 @@ export default {
 
 // StrideLab has read-only access to recent Garmin summaries. No journal or
 // training database access, no Garmin credentials in responses.
-const SLB_HEADERS={"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+// Same-origin form submissions must retain Origin for handleAuth CSRF validation.
+const SLB_HEADERS={"Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin"};
 const slbJson=(value,status=200)=>Response.json(value,{status,headers:SLB_HEADERS});
 const slbHex=bytes=>Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
 async function slbDigest(token){
