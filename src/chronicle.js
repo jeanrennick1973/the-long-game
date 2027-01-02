@@ -85,6 +85,7 @@ export async function getChronicle(env) {
     SELECT
       id,
       activity_date,
+      CASE WHEN activity_date='2027-01-01' THEN original_input END AS launch_text,
       interpreted_data,
       created_at
     FROM activity_log
@@ -125,6 +126,11 @@ export async function getChronicle(env) {
       continue;
     }
 
+    // Read-only recognition for the opening benchmark logged before this rule.
+    // Both the named trial and its matching Garmin line must belong to this entry.
+    const opening = row.activity_date==="2027-01-01" &&
+      /4\s*km?\s+time trial for 2027[’']s (?:Run|Race) The Machine\b/i.test(row.launch_text) &&
+      /Garmin workouts\n[\s\S]*?Running · 4(?:\.0\d{0,2})? km · (\d+) min ([0-5]?\d) sec(?:\n|$)/i.exec(row.launch_text);
     const submission = [];
     for (const [index,activity] of interpretation.activities.entries()) {
       if (activity.classification === "excluded") {
@@ -135,16 +141,22 @@ export async function getChronicle(env) {
       const recognition = annualMilestones(activity, counts);
       milestones.push(...recognition);
       const distinctions = getDistinctions(activity);
+      const sportLabels=[];
+      if (Array.isArray(activity.sportLabels)) {
+        for(const label of activity.sportLabels) {
+          if(typeof label==="string" && label.trim()) sportLabels.push({label});
+        }
+      }
       for (const quest of interpretation.receipt?.quests || []) {
         if (quest.index===index) distinctions.push({
           type:"quest", symbol:"✦", label:"Quest completed · "+quest.title
         });
       }
-      if (milestones.length) {
+      if (milestones.length || sportLabels.length) {
         // Replace the generic milestone marker with specific labels.
         const generic = distinctions.findIndex(d => d.type === "milestone");
         if (generic >= 0) distinctions.splice(generic, 1);
-        for (const rule of milestones) {
+        for (const rule of [...milestones,...sportLabels]) {
           distinctions.push({
             type: "milestone", symbol: "◇", label: rule.label
           });
@@ -193,6 +205,18 @@ export async function getChronicle(env) {
         dimensions,
         distinctions
       });
+    }
+    if (opening) {
+      const key="2027-01";
+      if(!months.has(key)) months.set(key,{label:formatMonth(row.activity_date),entries:[]});
+      const existing=submission.find(e=>/(?:machine|4\s*km?\b|time trial)/i.test(e.title+" "+e.narrative));
+      const card=existing ?? {date:row.activity_date,title:"The Opening Gambit",
+        narrative:"A 4 km time trial on New Year’s Day set the opening benchmark for the year’s racing challenge.",
+        dimensions:["Move","Challenge"],distinctions:[]};
+      if(!card.distinctions.some(d=>/machine/i.test(d.label))) {
+        card.distinctions.push({type:"milestone",symbol:"◇",label:"Race the Machine · 4 km · "+opening[1]+":"+opening[2].padStart(2,"0")});
+      }
+      if(!existing) submission.unshift(card);
     }
     if (submission.length) {
       const month = months.get(row.activity_date.slice(0, 7));

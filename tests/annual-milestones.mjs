@@ -62,3 +62,36 @@ test("one Chronicle card retains its narrative, achievement and highlight", asyn
   assert.match(html, /Pages &amp; Places/);
   assert.match(html, /The last page turned/);
 });
+
+
+import { interpretActivity } from "../src/ai.js";
+import { allocateRewards } from "../src/rewards.js";
+const running={...entry("Move","endurance","running"),attributes:["Vitality"],dimensions:["Move"],distance_km:4.006,title:"Running",highlights:[]};
+
+test("January benchmark renders once from the matching workout without changing its saved interpretation",async()=>{
+  const original={...row([running]),launch_text:"4km time trial for 2027’s Run The Machine weekend.\n\nGarmin workouts\nRunning · 0.6 km · 5 min 0 sec\nRunning · 4.006 km · 24 min 53 sec"};
+  const before=JSON.stringify(original);
+  const html=renderChronicle(await read(original));
+  assert.match(html,/The Opening Gambit/);
+  assert.equal(html.match(/Race the Machine · 4 km · 24:53/g).length,1);
+  assert.equal(JSON.stringify(original),before);
+  assert.deepEqual((await read(row([running]))).months,[]);
+  assert.deepEqual((await read({...original,activity_date:"2027-01-02"})).months,[]);
+});
+
+test("reported kilometre and mile year bests stay on one run with ordinary rewards",async t=>{
+  const input="Annual bests: 1 km in 5:40 and 1 mile in 9:31.";
+  const labels=["Annual best · 1 km · 5:40","Annual best · 1 mile · 9:31"];
+  t.mock.method(globalThis,"fetch",async()=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify({
+    activities:[{...running,development:[],sport_recognition:[
+      ...labels.map(label=>({label,quote:input})),{label:"Unsupported record",quote:"I broke the world record"}
+    ]}]
+  })}]}}]}));
+  const result=await interpretActivity(input,{GEMINI_API_KEY:"mock"});
+  assert.deepEqual(result.activities[0].sportLabels,labels);
+  assert.equal(result.activities[0].distance_km,4.006);
+  const cards=(await read(row(result.activities))).months[0].entries;
+  assert.equal(cards.length,1);
+  assert.deepEqual(cards[0].distinctions.map(d=>d.label),labels);
+  assert.deepEqual(allocateRewards(result).map(r=>[r.xp_awarded,r.development_awarded]),[[10,0]]);
+});

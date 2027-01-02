@@ -472,7 +472,30 @@ Generate Chronicle content for activities involving:
 - Meaningful achievements.
 - Significant personal milestones.
 
-Set chronicle_candidate to true for these activities.
+- Actual participation in an organized race or virtual event at ANY distance,
+  including a named series time trial. Recognize starting or completing a
+  series and meeting a stated challenge target when supported by the entry.
+- A personally meaningful benchmark assessment or time trial. A routine
+  interval, a warm-up, plans, registration or watching a race do not qualify
+  as participation. Never infer a PB from a race, distance, pace or time.
+- Explicitly reported new personal bests in training as well as races.
+  Include the fastest 1 km and one mile even within a longer run. Keep the
+  full workout intact. Never create an extra activity for a split or assign
+  the entire workout time to a split. Use only explicitly supplied split times.
+
+Set chronicle_candidate to true for these activities. Participation by
+itself adds no development, highlight or special XP classification.
+Use sport_recognition for concise Chronicle labels. Return [] unless supported.
+For a completed race or named event use its name and distance when known.
+For each explicitly achieved running PB include distance, training or race
+when known, and the exact result if stated. Distinguish 1 km from 1 mile.
+Label explicitly reported annual bests (year bests, season bests or annual
+PBs) separately from lifetime PBs. A first benchmark for the year is Chronicle
+recognition only. It does not by itself show development, mastery or a
+highlight. Do not assume lifetime status when only a year is mentioned.
+Use training for non-race PBs. For other sports use training PBs only.
+Include a verbatim supporting quote from the submission for each label.
+Ignore goals, old records, negations and other people's PBs.
 
 For Chronicle candidates, generate:
 - chronicle_title
@@ -701,6 +724,11 @@ const RESPONSE_SCHEMA = {
             nullable: true
           },
 
+          sport_recognition: {
+            type: "ARRAY", items: { type: "OBJECT", properties: {
+              label: { type:"STRING" }, quote: { type:"STRING" }
+            }, required:["label","quote"] }
+          },
           reported_achievements: {
             type: "ARRAY",
             items: { type: "STRING" }
@@ -784,6 +812,7 @@ const RESPONSE_SCHEMA = {
           "classification",
           "distance_km",
           "duration_minutes",
+          "sport_recognition",
           "reported_achievements",
           "development",
           "development_evidence",
@@ -1084,6 +1113,17 @@ export async function interpretWithObjectives(input, apiKey, signal, entryDate, 
   const onlyPuzzle = interpretation.activities.filter(isJigsaw).length === 1;
   for (const activity of interpretation.activities) {
     checkJigsaw(activity, input, onlyPuzzle);
+    const facts=activity.sport_recognition;
+    delete activity.sport_recognition;
+    delete activity.sportLabels;
+    if (activity.classification==="excluded" || !Array.isArray(facts)) continue;
+    const labels=new Set();
+    for(const fact of facts){
+      if(typeof fact?.quote!=="string" || !fact.quote.trim() || !input.includes(fact.quote.trim()) ||
+          typeof fact.label!=="string" || !fact.label.trim() || fact.label.length>120) continue;
+      labels.add(fact.label.trim());
+    }
+    if(labels.size) activity.sportLabels=[...labels];
   }
 
   retainMatches(interpretation,quests,input);
